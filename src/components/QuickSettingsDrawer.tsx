@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import {
+  Brain,
   Cpu,
+  Loader2,
   MessageSquarePlus,
+  RefreshCw,
   RotateCcw,
   Settings,
   Sliders,
@@ -19,6 +22,22 @@ import { useApp } from "@/context/AppContext";
 import { Avatar } from "@/components/Avatar";
 import { cn } from "@/lib/utils";
 
+type ChatSettingsPatch = Partial<
+  Pick<
+    ChatThread,
+    | "title"
+    | "personaId"
+    | "vibeMode"
+    | "temperature"
+    | "modelOverride"
+    | "providerOverride"
+    | "pinnedMemory"
+    | "autoSummary"
+    | "memoryUpdatedAt"
+    | "lastSummaryUserCount"
+  >
+>;
+
 interface QuickSettingsDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -26,14 +45,9 @@ interface QuickSettingsDrawerProps {
   isDraft?: boolean;
   lastModeLabel: "live" | "demo" | null;
   activeModelLabel: string;
-  onUpdateSettings?: (
-    patch: Partial<
-      Pick<
-        ChatThread,
-        "title" | "personaId" | "vibeMode" | "temperature" | "modelOverride" | "providerOverride"
-      >
-    >
-  ) => void;
+  isRefreshingMemory?: boolean;
+  onRefreshMemory?: () => void;
+  onUpdateSettings?: (patch: ChatSettingsPatch) => void;
   onStartNewStoryline: () => void;
   onResetChat: () => void;
 }
@@ -45,6 +59,8 @@ export function QuickSettingsDrawer({
   isDraft = false,
   lastModeLabel,
   activeModelLabel,
+  isRefreshingMemory = false,
+  onRefreshMemory,
   onUpdateSettings,
   onStartNewStoryline,
   onResetChat,
@@ -53,14 +69,7 @@ export function QuickSettingsDrawer({
 
   if (!open) return null;
 
-  const applySetting = (
-    patch: Partial<
-      Pick<
-        ChatThread,
-        "title" | "personaId" | "vibeMode" | "temperature" | "modelOverride" | "providerOverride"
-      >
-    >
-  ) => {
+  const applySetting = (patch: ChatSettingsPatch) => {
     if (onUpdateSettings) {
       onUpdateSettings(patch);
     } else {
@@ -140,6 +149,64 @@ export function QuickSettingsDrawer({
             </p>
           </div>
 
+          {/* Story Memory (Anti-Lupa System) */}
+          <div className="space-y-3 rounded-2xl border border-accent-border/45 bg-surface-elevated p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-200">
+                <Brain className="h-3.5 w-3.5 text-accent-hover" />
+                <span>Story Memory</span>
+              </label>
+              {onRefreshMemory && (
+                <button
+                  type="button"
+                  disabled={isRefreshingMemory}
+                  onClick={onRefreshMemory}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-surface px-2.5 py-1 text-[10.5px] font-semibold text-zinc-200 transition hover:border-accent/60 hover:text-slate-50 disabled:opacity-50"
+                >
+                  {isRefreshingMemory ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
+                  <span>Refresh Memory</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Pinned Facts (never forgotten or contradicted)
+              </label>
+              <textarea
+                rows={3}
+                maxLength={800}
+                value={chat.pinnedMemory ?? ""}
+                onChange={(e) => applySetting({ pinnedMemory: e.target.value })}
+                placeholder="e.g. Elise = rival/ex; Lana = 5yo daughter; lost 8 years of memory; married to Anya"
+                className="w-full resize-y rounded-xl border border-white/10 bg-surface px-3 py-2 text-xs leading-relaxed text-slate-50 placeholder-zinc-500 outline-none focus:border-accent"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium text-zinc-400">
+                  Auto Summary (updates every 6 user turns)
+                </label>
+                {chat.memoryUpdatedAt && (
+                  <span className="text-[10px] text-zinc-500">Saved</span>
+                )}
+              </div>
+              <textarea
+                rows={3}
+                maxLength={1200}
+                value={chat.autoSummary ?? ""}
+                onChange={(e) => applySetting({ autoSummary: e.target.value })}
+                placeholder="Key fights, names, secrets, promises, and location log here automatically..."
+                className="w-full resize-y rounded-xl border border-white/10 bg-surface px-3 py-2 text-xs leading-relaxed text-zinc-200 placeholder-zinc-500 outline-none focus:border-accent"
+              />
+            </div>
+          </div>
+
           {/* User Persona Switcher */}
           <div className="space-y-2.5">
             <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -208,7 +275,12 @@ export function QuickSettingsDrawer({
                   <button
                     key={mode}
                     type="button"
-                    onClick={() => applySetting({ vibeMode: mode })}
+                    onClick={() =>
+                      applySetting({
+                        vibeMode: mode,
+                        temperature: cfg.defaultTemperature,
+                      })
+                    }
                     className={cn(
                       "rounded-2xl border px-3.5 py-2.5 text-left transition",
                       active
@@ -240,7 +312,7 @@ export function QuickSettingsDrawer({
             <input
               type="range"
               min={0.2}
-              max={1.3}
+              max={1.4}
               step={0.05}
               value={chat.temperature}
               onChange={(e) =>
@@ -249,8 +321,8 @@ export function QuickSettingsDrawer({
               className="w-full accent-accent"
             />
             <div className="flex justify-between text-[10px] text-zinc-500">
-              <span>Grounded</span>
-              <span>Balanced (0.88)</span>
+              <span>Calm</span>
+              <span>Chai Raw (1.00)</span>
               <span>Wild</span>
             </div>
           </div>

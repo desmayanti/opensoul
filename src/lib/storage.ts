@@ -191,13 +191,16 @@ export function migrateConversationSessions(rawChats: unknown): ConversationSess
             ? raw.activePersonaId
             : null,
       vibeMode:
-        raw.vibeMode === "short" || raw.vibeMode === "detailed"
+        raw.vibeMode === "chai" ||
+        raw.vibeMode === "short" ||
+        raw.vibeMode === "immersive" ||
+        raw.vibeMode === "detailed"
           ? raw.vibeMode
-          : "immersive",
+          : "chai",
       temperature:
         typeof raw.temperature === "number" && Number.isFinite(raw.temperature)
           ? raw.temperature
-          : 0.7,
+          : 1.0,
       modelOverride:
         typeof raw.modelOverride === "string" && raw.modelOverride.trim()
           ? migrateLegacyGroqModel(raw.modelOverride)
@@ -206,6 +209,15 @@ export function migrateConversationSessions(rawChats: unknown): ConversationSess
         raw.providerOverride === "groq" || raw.providerOverride === "openrouter"
           ? raw.providerOverride
           : null,
+      ...(typeof raw.pinnedMemory === "string" ? { pinnedMemory: raw.pinnedMemory } : {}),
+      ...(typeof raw.autoSummary === "string" ? { autoSummary: raw.autoSummary } : {}),
+      ...(typeof raw.memoryUpdatedAt === "string"
+        ? { memoryUpdatedAt: raw.memoryUpdatedAt }
+        : {}),
+      ...(typeof raw.lastSummaryUserCount === "number" &&
+      Number.isFinite(raw.lastSummaryUserCount)
+        ? { lastSummaryUserCount: Math.max(0, Math.floor(raw.lastSummaryUserCount)) }
+        : {}),
       messages: sanitizeMessages(raw.messages, createdAt),
       createdAt,
       updatedAt,

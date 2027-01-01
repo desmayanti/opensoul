@@ -52,3 +52,19 @@ export function isGroqReasoningModel(provider: AIProvider, model: string): boole
     lower.startsWith("qwen/qwen3")
   );
 }
+
+/**
+ * Returns the minimal supported reasoning effort for reasoning-capable Groq
+ * models so hidden chain-of-thought doesn't eat the short RP output budget.
+ * - Qwen 3 variants support "none" (falls back cleanly if a variant rejects it)
+ * - GPT-OSS variants require "low" as their lowest level
+ */
+export function getGroqMinimalReasoningEffort(
+  provider: AIProvider,
+  model: string
+): "none" | "low" | null {
+  if (!isGroqReasoningModel(provider, model)) return null;
+  const lower = model.trim().toLowerCase();
+  if (lower.startsWith("qwen/qwen3")) return "none";
+  return "low";
+}

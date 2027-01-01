@@ -88,12 +88,12 @@ export const MODEL_OPTIONS: ModelOption[] = [
 ];
 
 export const DEFAULT_SETTINGS: AISettings = {
-  provider: "openrouter",
-  model: DEFAULT_OPENROUTER_MODEL,
+  provider: "groq",
+  model: DEFAULT_GROQ_MODEL,
   openrouterApiKey: "",
   groqApiKey: "",
-  defaultVibeMode: "immersive",
-  defaultTemperature: 0.88,
+  defaultVibeMode: "chai",
+  defaultTemperature: 1.0,
   streamingEnabled: true,
 };
 

@@ -1,11 +1,16 @@
 import { NextRequest } from "next/server";
 import type { AIProvider, Character, UserPersona, VibeMode } from "@/types";
-import { buildRoleplaySystemPrompt, getVibeMaxTokens } from "@/lib/promptBuilder";
+import {
+  buildRoleplaySystemPrompt,
+  extractMentionedNames,
+  getPrimaryCharacterName,
+  getVibeMaxTokens,
+} from "@/lib/promptBuilder";
 import {
   AI_HEADER_KEY,
   AI_HEADER_MODEL,
   AI_HEADER_PROVIDER,
-  isGroqReasoningModel,
+  getGroqMinimalReasoningEffort,
 } from "@/lib/aiHeaders";
 import {
   DEFAULT_GROQ_MODEL,
@@ -30,6 +35,8 @@ interface ChatRequestBody {
   vibeMode?: VibeMode;
   temperature?: number;
   continueMode?: boolean;
+  pinnedMemory?: string;
+  autoSummary?: string;
 }
 
 interface UpstreamAttempt {
@@ -39,11 +46,39 @@ interface UpstreamAttempt {
   url: string;
 }
 
+const MAX_HISTORY_MESSAGES = 28;
+const MAX_HISTORY_ESTIMATED_TOKENS = 5000;
+
+const GROQ_RATE_LIMIT_FALLBACKS = [
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+  "qwen/qwen3.8-27b",
+];
+
 const OPENROUTER_FREE_FALLBACKS = [
   DEFAULT_OPENROUTER_MODEL,
   "deepseek/deepseek-chat-v3-0324:free",
   "mistralai/mistral-small-3.1-24b-instruct:free",
 ];
+
+function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+/**
+ * Keeps up to the last 28 messages while staying safely inside ~5,000
+ * estimated tokens (always preserving the most recent message).
+ */
+function trimContextHistory(messages: IncomingMessage[]): IncomingMessage[] {
+  const sliced = messages.slice(-MAX_HISTORY_MESSAGES);
+  let totalTokens = sliced.reduce((sum, m) => sum + estimateTokens(m.content), 0);
+
+  while (sliced.length > 1 && totalTokens > MAX_HISTORY_ESTIMATED_TOKENS) {
+    const dropped = sliced.shift();
+    if (dropped) totalTokens -= estimateTokens(dropped.content);
+  }
+  return sliced;
+}
 
 function buildAttempts(
   requestedProvider: AIProvider,
@@ -69,12 +104,24 @@ function buildAttempts(
   if (requestedProvider === "groq") {
     const groqKey = byokKey || serverGroq;
     const groqModel = normalizedModel || DEFAULT_GROQ_MODEL;
-    pushUnique({
-      provider: "groq",
-      model: groqModel,
-      apiKey: groqKey,
-      url: "https://api.groq.com/openai/v1/chat/completions",
-    });
+    if (groqKey) {
+      pushUnique({
+        provider: "groq",
+        model: groqModel,
+        apiKey: groqKey,
+        url: "https://api.groq.com/openai/v1/chat/completions",
+      });
+      // Queue one fallback Groq model (skipping whichever model is primary) for HTTP 429 retry
+      for (const fallbackModel of GROQ_RATE_LIMIT_FALLBACKS) {
+        if (fallbackModel.toLowerCase() === groqModel.toLowerCase()) continue;
+        pushUnique({
+          provider: "groq",
+          model: fallbackModel,
+          apiKey: groqKey,
+          url: "https://api.groq.com/openai/v1/chat/completions",
+        });
+      }
+    }
 
     if (serverOpenRouter) {
       for (const fallbackModel of OPENROUTER_FREE_FALLBACKS) {
@@ -87,7 +134,6 @@ function buildAttempts(
       }
     }
   } else {
-    // If user brought their own OpenRouter key or server has OpenRouter, try it first
     const orKey = byokKey || serverOpenRouter;
     if (orKey) {
       const primaryModel = normalizedModel || OPENROUTER_FREE_FALLBACKS[0];
@@ -106,14 +152,15 @@ function buildAttempts(
         });
       }
     }
-    // Seamless auto-fallback to server-side GROQ_API_KEY (using recommended Groq default)
     if (serverGroq) {
-      pushUnique({
-        provider: "groq",
-        model: DEFAULT_GROQ_MODEL,
-        apiKey: serverGroq,
-        url: "https://api.groq.com/openai/v1/chat/completions",
-      });
+      for (const groqModel of GROQ_RATE_LIMIT_FALLBACKS) {
+        pushUnique({
+          provider: "groq",
+          model: groqModel,
+          apiKey: serverGroq,
+          url: "https://api.groq.com/openai/v1/chat/completions",
+        });
+      }
     }
   }
 
@@ -132,6 +179,33 @@ function pipeOpenAiSseStream(
       const reader = upstreamBody.getReader();
       const thinkFilter = new ThinkTagStreamFilter();
       let buffer = "";
+      let finishReason = "";
+
+      const handleLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith("data:")) return;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") return;
+        try {
+          const json = JSON.parse(payload);
+          const choice = json?.choices?.[0];
+          if (typeof choice?.finish_reason === "string" && choice.finish_reason) {
+            finishReason = choice.finish_reason;
+          }
+          const rawDelta = choice?.delta?.content;
+          if (typeof rawDelta === "string" && rawDelta.length > 0) {
+            const cleanDelta = thinkFilter.push(rawDelta);
+            if (cleanDelta.length > 0) {
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify({ delta: cleanDelta })}\n\n`)
+              );
+            }
+          }
+        } catch {
+          // Ignore malformed partial SSE frames
+        }
+      };
+
       try {
         while (true) {
           const { value, done } = await reader.read();
@@ -140,50 +214,10 @@ function pipeOpenAiSseStream(
 
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
-
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line || !line.startsWith("data:")) continue;
-            const payload = line.slice(5).trim();
-            if (payload === "[DONE]") continue;
-            try {
-              const json = JSON.parse(payload);
-              const rawDelta = json?.choices?.[0]?.delta?.content;
-              if (typeof rawDelta === "string" && rawDelta.length > 0) {
-                const cleanDelta = thinkFilter.push(rawDelta);
-                if (cleanDelta.length > 0) {
-                  controller.enqueue(
-                    encoder.encode(`data: ${JSON.stringify({ delta: cleanDelta })}\n\n`)
-                  );
-                }
-              }
-            } catch {
-              // Ignore malformed partial SSE frames
-            }
-          }
+          for (const rawLine of lines) handleLine(rawLine);
         }
 
-        // Process any trailing SSE frame without a final newline
-        const trailingLine = buffer.trim();
-        if (trailingLine.startsWith("data:")) {
-          const payload = trailingLine.slice(5).trim();
-          if (payload && payload !== "[DONE]") {
-            try {
-              const json = JSON.parse(payload);
-              const rawDelta = json?.choices?.[0]?.delta?.content;
-              if (typeof rawDelta === "string" && rawDelta.length > 0) {
-                const cleanDelta = thinkFilter.push(rawDelta);
-                if (cleanDelta.length > 0) {
-                  controller.enqueue(
-                    encoder.encode(`data: ${JSON.stringify({ delta: cleanDelta })}\n\n`)
-                  );
-                }
-              }
-            } catch {
-              // Ignore malformed trailing SSE frame
-            }
-          }
-        }
+        if (buffer.trim()) handleLine(buffer);
 
         const tail = thinkFilter.flush();
         if (tail.length > 0) {
@@ -200,6 +234,7 @@ function pipeOpenAiSseStream(
               provider: meta.provider,
               model: meta.model,
               source: meta.usingServerKey ? "server" : "byok",
+              truncated: finishReason === "length",
             })}\n\n`
           )
         );
@@ -234,14 +269,43 @@ function pipeOpenAiSseStream(
   });
 }
 
+function parseRetryAfterSeconds(rawText: string, headerVal: string | null): number | null {
+  if (headerVal) {
+    const asNum = Number(headerVal);
+    if (Number.isFinite(asNum) && asNum > 0) {
+      return Math.ceil(asNum);
+    }
+  }
+  const minSecMatch = rawText.match(/try again in\s+(\d+)\s*m\s*([\d.]+)\s*s/i);
+  if (minSecMatch) {
+    return Math.ceil(Number(minSecMatch[1]) * 60 + Number(minSecMatch[2]));
+  }
+  const secMatch = rawText.match(/try again in\s+([\d.]+)\s*s/i);
+  if (secMatch) {
+    return Math.max(1, Math.ceil(Number(secMatch[1])));
+  }
+  const msMatch = rawText.match(/try again in\s+([\d.]+)\s*ms/i);
+  if (msMatch) {
+    return Math.max(1, Math.ceil(Number(msMatch[1]) / 1000));
+  }
+  return null;
+}
+
+function formatRateLimitMessage(retrySeconds: number | null): string {
+  if (retrySeconds && retrySeconds > 0) {
+    return `Rate limit sementara — coba kirim ulang dalam ~${retrySeconds} detik.`;
+  }
+  return "Rate limit sementara — coba kirim ulang sebentar lagi.";
+}
+
 function extractProviderError(rawText: string, fallbackStatus: number): string {
   try {
     const parsed = JSON.parse(rawText);
-    return (
-      parsed?.error?.message ||
-      parsed?.message ||
-      `Provider returned HTTP ${fallbackStatus}`
-    );
+    const msg = String(parsed?.error?.message || parsed?.message || "");
+    if (/rate limit|too many requests|tokens per minute|otpm|tpm/i.test(msg)) {
+      return formatRateLimitMessage(parseRetryAfterSeconds(msg, null));
+    }
+    return msg || `Provider returned HTTP ${fallbackStatus}`;
   } catch {
     return `Provider returned HTTP ${fallbackStatus}`;
   }
@@ -258,14 +322,23 @@ export async function POST(req: NextRequest) {
     }
 
     const vibeMode: VibeMode =
-      body.vibeMode === "short" || body.vibeMode === "detailed"
+      body.vibeMode === "chai" ||
+      body.vibeMode === "short" ||
+      body.vibeMode === "immersive" ||
+      body.vibeMode === "detailed"
         ? body.vibeMode
-        : "immersive";
+        : "chai";
+
+    const isChai = vibeMode === "chai";
+    const defaultTemp = isChai ? 1.0 : 0.88;
     const parsedTemp = Number(body.temperature);
     const temperature = Math.max(
       0.1,
-      Math.min(1.5, Number.isFinite(parsedTemp) ? parsedTemp : 0.88)
+      Math.min(1.5, Number.isFinite(parsedTemp) ? parsedTemp : defaultTemp)
     );
+    const topP = isChai ? 0.95 : 0.92;
+    const freqPenalty = isChai ? 0.45 : 0.35;
+    const presPenalty = isChai ? 0.35 : 0.25;
     const continueMode = Boolean(body.continueMode);
 
     const allCleanMessages = (body.messages ?? [])
@@ -275,20 +348,16 @@ export async function POST(req: NextRequest) {
         content: m.content.trim(),
       }));
 
-    const MAX_HISTORY = 20;
-    const sanitizedHistory = allCleanMessages.slice(-MAX_HISTORY);
-    const latestUserMsgObj = [...allCleanMessages]
-      .reverse()
-      .find((m) => m.role === "user");
+    const sanitizedHistory = trimContextHistory(allCleanMessages);
     const lastHistoryMsg = sanitizedHistory[sanitizedHistory.length - 1];
-    if (
-      !continueMode &&
-      latestUserMsgObj &&
-      lastHistoryMsg?.role !== "user" &&
-      allCleanMessages[allCleanMessages.length - 1]?.role === "user"
-    ) {
-      sanitizedHistory.push(allCleanMessages[allCleanMessages.length - 1]);
-    }
+
+    const charShortName = getPrimaryCharacterName(body.character.name);
+    const userName = body.persona?.name?.trim() || "you";
+    const recentMentionedNames = extractMentionedNames(sanitizedHistory, [
+      charShortName,
+      userName,
+      ...(body.joinedCharacters ?? []).map((jc) => getPrimaryCharacterName(jc.name)),
+    ]);
 
     const systemPrompt = buildRoleplaySystemPrompt({
       character: body.character,
@@ -300,10 +369,11 @@ export async function POST(req: NextRequest) {
         !continueMode && lastHistoryMsg?.role === "user"
           ? lastHistoryMsg.content
           : undefined,
+      pinnedMemory: typeof body.pinnedMemory === "string" ? body.pinnedMemory : undefined,
+      autoSummary: typeof body.autoSummary === "string" ? body.autoSummary : undefined,
+      recentMentionedNames,
     });
 
-    const userName = body.persona?.name?.trim() || "you";
-    const charShortName = body.character.name.split("|")[0]?.trim() || body.character.name;
     const apiMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
       { role: "system", content: systemPrompt },
       ...sanitizedHistory,
@@ -312,18 +382,18 @@ export async function POST(req: NextRequest) {
     if (continueMode) {
       apiMessages.push({
         role: "user",
-        content: `(Continue smoothly from your last beat as ${charShortName} in one flowing paragraph weaving *action* and "dialogue". Do not speak or act for ${userName}.)`,
+        content: `(Continue right off your last beat as ${charShortName} with one immediate reaction and natural spoken line. Do not speak or act for ${userName}.)`,
       });
     } else if (sanitizedHistory.length === 0) {
       apiMessages.push({
         role: "user",
-        content: `(Begin the scene in character with one flowing paragraph weaving *action* and "dialogue".)`,
+        content: `(Begin the scene right in character with a quick visual beat and punchy spoken line.)`,
       });
     }
 
     const requestedProviderRaw = req.headers.get(AI_HEADER_PROVIDER)?.toLowerCase();
     const requestedProvider: AIProvider =
-      requestedProviderRaw === "groq" ? "groq" : "openrouter";
+      requestedProviderRaw === "openrouter" ? "openrouter" : "groq";
     const requestedModel = req.headers.get(AI_HEADER_MODEL)?.trim() ?? "";
     const byokKey = req.headers.get(AI_HEADER_KEY)?.trim() ?? "";
 
@@ -333,7 +403,8 @@ export async function POST(req: NextRequest) {
       return new Response(
         JSON.stringify({
           code: "NO_API_KEY",
-          error: "No API key configured yet. Add a free Groq or OpenRouter key in Settings to start live roleplay.",
+          error:
+            "No API key configured yet. Add a free Groq or OpenRouter key in Settings to start live roleplay.",
         }),
         {
           status: 503,
@@ -347,8 +418,16 @@ export async function POST(req: NextRequest) {
 
     let lastErrorStatus = 502;
     let lastErrorMessage = "Upstream AI provider failed to respond.";
+    let sawRateLimit = false;
+    let lastRetryAfterSec: number | null = null;
+    let groq429Count = 0;
 
     for (const attempt of attempts) {
+      // On Groq HTTP 429, retry ONCE against a fallback Groq model (skipping failed model)
+      if (attempt.provider === "groq" && groq429Count >= 2) {
+        continue;
+      }
+
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${attempt.apiKey}`,
@@ -360,51 +439,55 @@ export async function POST(req: NextRequest) {
         headers["X-Title"] = "OpenSoul";
       }
 
-      const useGroqReasoning = isGroqReasoningModel(attempt.provider, attempt.model);
-      const maxTokens = getVibeMaxTokens(vibeMode, useGroqReasoning);
+      const minimalEffort = getGroqMinimalReasoningEffort(attempt.provider, attempt.model);
+      // Hard tight output caps (150 for Chai, 200-260 for others — never 640!)
+      const maxTokens = getVibeMaxTokens(vibeMode, false);
 
       const makePayload = (opts: {
-        includeReasoningEffort: boolean;
+        reasoningEffort: "none" | "low" | null;
         includePenalties: boolean;
       }) => ({
         model: attempt.model,
         messages: apiMessages,
         temperature,
-        top_p: 0.92,
+        top_p: topP,
         max_tokens: maxTokens,
         stream: true,
         ...(opts.includePenalties
-          ? { frequency_penalty: 0.35, presence_penalty: 0.25 }
+          ? { frequency_penalty: freqPenalty, presence_penalty: presPenalty }
           : {}),
-        ...(opts.includeReasoningEffort ? { reasoning_effort: "low" as const } : {}),
+        ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort } : {}),
       });
 
-      let includeReasoningEffort = useGroqReasoning;
+      let reasoningEffort = minimalEffort;
       let includePenalties = true;
 
       try {
         let upstream = await fetch(attempt.url, {
           method: "POST",
           headers,
-          body: JSON.stringify(makePayload({ includeReasoningEffort, includePenalties })),
+          body: JSON.stringify(makePayload({ reasoningEffort, includePenalties })),
           signal: req.signal,
         });
 
-        // Gracefully strip unsupported optional params (reasoning_effort / penalties) and retry once
+        // Gracefully strip unsupported optional params and retry once
         if (!upstream.ok && upstream.status === 400) {
           const probeText = await upstream.text().catch(() => "");
           const rejectsReasoning =
-            includeReasoningEffort && /reasoning_effort/i.test(probeText);
+            Boolean(reasoningEffort) && /reasoning_effort/i.test(probeText);
           const rejectsPenalties =
             includePenalties && /(frequency_penalty|presence_penalty)/i.test(probeText);
 
           if (rejectsReasoning || rejectsPenalties) {
-            if (rejectsReasoning) includeReasoningEffort = false;
+            if (rejectsReasoning) {
+              // If "none" was rejected, step cleanly to disabled (omitted)
+              reasoningEffort = null;
+            }
             if (rejectsPenalties) includePenalties = false;
             upstream = await fetch(attempt.url, {
               method: "POST",
               headers,
-              body: JSON.stringify(makePayload({ includeReasoningEffort, includePenalties })),
+              body: JSON.stringify(makePayload({ reasoningEffort, includePenalties })),
               signal: req.signal,
             });
           } else {
@@ -417,6 +500,19 @@ export async function POST(req: NextRequest) {
         if (!upstream.ok || !upstream.body) {
           lastErrorStatus = upstream.status || 502;
           const errText = await upstream.text().catch(() => "");
+          if (upstream.status === 429) {
+            sawRateLimit = true;
+            const parsedSec = parseRetryAfterSeconds(
+              errText,
+              upstream.headers.get("retry-after")
+            );
+            if (parsedSec !== null) lastRetryAfterSec = parsedSec;
+            lastErrorMessage = formatRateLimitMessage(lastRetryAfterSec);
+            if (attempt.provider === "groq") {
+              groq429Count += 1;
+            }
+            continue;
+          }
           lastErrorMessage = extractProviderError(errText, lastErrorStatus);
           if (upstream.status === 401 && attempt.apiKey === byokKey && attempts.length === 1) {
             break;
@@ -437,6 +533,22 @@ export async function POST(req: NextRequest) {
         lastErrorMessage =
           fetchErr instanceof Error ? fetchErr.message : "Network error reaching provider.";
       }
+    }
+
+    if (sawRateLimit || lastErrorStatus === 429) {
+      return new Response(
+        JSON.stringify({
+          error: formatRateLimitMessage(lastRetryAfterSec),
+          code: "RATE_LIMITED",
+        }),
+        {
+          status: 429,
+          headers: {
+            "Content-Type": "application/json",
+            ...(lastRetryAfterSec ? { "Retry-After": String(lastRetryAfterSec) } : {}),
+          },
+        }
+      );
     }
 
     return new Response(

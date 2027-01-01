@@ -24,6 +24,7 @@ import {
   VIBE_CONFIGS,
   getPrimaryCharacterName,
   replaceTemplateTokens,
+  trimTruncatedReply,
 } from "@/lib/promptBuilder";
 import { stripThinkTags } from "@/lib/thinkFilter";
 import { getActiveMessageText, uid } from "@/lib/utils";
@@ -86,6 +87,8 @@ function ChatRoomInner() {
   const [selectModalText, setSelectModalText] = useState<string | null>(null);
   // Window long threads so 200+ message chats stay lightweight on budget phones
   const [visibleCount, setVisibleCount] = useState(MESSAGE_PAGE_SIZE);
+  const [isRefreshingMemory, setIsRefreshingMemory] = useState(false);
+  const memoryRefreshInFlightRef = useRef(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -233,6 +236,90 @@ function ChatRoomInner() {
     [commitSession, setChatMessages]
   );
 
+  const refreshStoryMemory = useCallback(
+    async (
+      sessionId: string,
+      opts?: {
+        silent?: boolean;
+        messagesOverride?: Array<{ role: "user" | "assistant"; content: string }>;
+        userTurnCount?: number;
+      }
+    ) => {
+      const currentChat = chatRef.current;
+      const currentChar = characterRef.current;
+      if (!currentChat || !currentChar || memoryRefreshInFlightRef.current) return;
+
+      const sourceMessages =
+        opts?.messagesOverride ??
+        currentChat.messages.map((m) => ({
+          role: m.role,
+          content: getActiveMessageText(m),
+        }));
+      const userCount =
+        opts?.userTurnCount ?? sourceMessages.filter((m) => m.role === "user").length;
+      if (sourceMessages.length === 0) {
+        if (!opts?.silent) showToast("Send a few messages first", "info");
+        return;
+      }
+
+      memoryRefreshInFlightRef.current = true;
+      setIsRefreshingMemory(true);
+      try {
+        const res = await fetch("/api/memory-summary", {
+          method: "POST",
+          headers: buildAIHeaders(settingsRef.current, {
+            provider: currentChat.providerOverride,
+            model: currentChat.modelOverride,
+          }),
+          body: JSON.stringify({
+            characterName: currentChar.name,
+            userName: personaRef.current?.name?.trim() || profile.displayName?.trim() || "User",
+            pinnedMemory: currentChat.pinnedMemory ?? "",
+            previousSummary: currentChat.autoSummary ?? "",
+            messages: sourceMessages,
+          }),
+        });
+        if (!res.ok) {
+          if (!opts?.silent) showToast("Could not refresh memory right now", "info");
+          return;
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          summary?: string;
+          reason?: string;
+        };
+        if (!data.ok || !data.summary) {
+          if (!opts?.silent) {
+            showToast(
+              data.reason === "no-key"
+                ? "Add an API key in Settings to auto-summarize"
+                : "Memory unchanged (rate-limited or empty)",
+              "info"
+            );
+          }
+          return;
+        }
+        const patch = {
+          autoSummary: data.summary,
+          memoryUpdatedAt: new Date().toISOString(),
+          lastSummaryUserCount: userCount,
+        };
+        if (isDraftRef.current) {
+          setDraftSession((prev) => (prev ? { ...prev, ...patch } : prev));
+        } else {
+          updateChatSettings(sessionId, patch);
+        }
+        if (!opts?.silent) showToast("Story memory refreshed", "success");
+      } catch {
+        if (!opts?.silent) showToast("Could not refresh memory right now", "info");
+      } finally {
+        memoryRefreshInFlightRef.current = false;
+        setIsRefreshingMemory(false);
+      }
+    },
+    [profile.displayName, showToast, updateChatSettings]
+  );
+
   const runCompletion = useCallback(
     async (opts: {
       sessionId: string;
@@ -316,6 +403,8 @@ function ChatRoomInner() {
             vibeMode: currentChat.vibeMode,
             temperature: currentChat.temperature,
             continueMode: Boolean(opts.continueMode),
+            pinnedMemory: currentChat.pinnedMemory ?? "",
+            autoSummary: currentChat.autoSummary ?? "",
           }),
           signal: controller.signal,
         });
@@ -350,6 +439,7 @@ function ChatRoomInner() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let hitLengthLimit = false;
 
         const applyText = (text: string) => {
           if (controller.signal.aborted) return;
@@ -379,11 +469,18 @@ function ChatRoomInner() {
             if (!line.startsWith("data:")) continue;
             const payload = line.slice(5).trim();
             if (!payload || payload === "[DONE]") continue;
-            let evt: { delta?: unknown; error?: unknown } | null = null;
+            let evt: { delta?: unknown; error?: unknown; truncated?: unknown } | null = null;
             try {
-              evt = JSON.parse(payload) as { delta?: unknown; error?: unknown };
+              evt = JSON.parse(payload) as {
+                delta?: unknown;
+                error?: unknown;
+                truncated?: unknown;
+              };
             } catch {
               continue;
+            }
+            if (evt?.truncated === true) {
+              hitLengthLimit = true;
             }
             if (typeof evt?.delta === "string") {
               accumulated += evt.delta;
@@ -394,8 +491,29 @@ function ChatRoomInner() {
           }
         }
 
-        if (!controller.signal.aborted && !stripThinkTags(accumulated).trim()) {
-          applyText("*Silence lingers for a heartbeat — try regenerating this reply.*");
+        const cleanedFinal = stripThinkTags(accumulated);
+        if (!controller.signal.aborted) {
+          if (!cleanedFinal.trim()) {
+            applyText("*She pauses for a beat, glaring at you.* \"Wait—say that again?\"");
+          } else {
+            const polished = hitLengthLimit ? trimTruncatedReply(cleanedFinal) : cleanedFinal;
+            if (polished !== cleanedFinal) {
+              applyText(polished);
+            }
+            // Non-blocking Sticky Story Memory auto-summary every 6 user turns
+            const userTurns = opts.historyMessages.filter((m) => m.role === "user").length;
+            const lastCount = currentChat.lastSummaryUserCount ?? 0;
+            if (!opts.appendVariant && userTurns >= 6 && userTurns - lastCount >= 6) {
+              void refreshStoryMemory(opts.sessionId, {
+                silent: true,
+                userTurnCount: userTurns,
+                messagesOverride: [
+                  ...opts.historyMessages,
+                  { role: "assistant", content: polished },
+                ],
+              });
+            }
+          }
         }
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") {
@@ -412,7 +530,7 @@ function ChatRoomInner() {
         abortRef.current = null;
       }
     },
-    [setChatMessages, showToast]
+    [refreshStoryMemory, setChatMessages, showToast]
   );
 
   const handleCopyClean = useCallback(
@@ -600,7 +718,16 @@ function ChatRoomInner() {
     patch: Partial<
       Pick<
         ConversationSession,
-        "title" | "personaId" | "vibeMode" | "temperature" | "modelOverride" | "providerOverride"
+        | "title"
+        | "personaId"
+        | "vibeMode"
+        | "temperature"
+        | "modelOverride"
+        | "providerOverride"
+        | "pinnedMemory"
+        | "autoSummary"
+        | "memoryUpdatedAt"
+        | "lastSummaryUserCount"
       >
     >
   ) => {
@@ -1018,6 +1145,10 @@ function ChatRoomInner() {
               : "Server key active · OpenRouter"
             : "")
         }
+        isRefreshingMemory={isRefreshingMemory}
+        onRefreshMemory={() => {
+          void refreshStoryMemory(chat.id, { silent: false });
+        }}
         onUpdateSettings={applyDrawerSettings}
         onStartNewStoryline={handleStartNewStoryline}
         onResetChat={handleReset}

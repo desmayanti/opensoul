@@ -1,6 +1,6 @@
 export type AIProvider = "openrouter" | "groq";
 
-export type VibeMode = "short" | "immersive" | "detailed";
+export type VibeMode = "chai" | "short" | "immersive" | "detailed";
 
 export type CharacterVisibility = "public" | "private" | "draft";
 
@@ -120,6 +120,12 @@ export interface ConversationSession {
   temperature: number;
   modelOverride: string | null;
   providerOverride: AIProvider | null;
+  /** Manual user-pinned facts that characters must never forget or contradict. */
+  pinnedMemory?: string;
+  /** Auto-generated compact bullet-point plot log updated every 6 user turns. */
+  autoSummary?: string;
+  memoryUpdatedAt?: string;
+  lastSummaryUserCount?: number;
   messages: ChatMessage[];
   createdAt: string;
   updatedAt: string;

@@ -575,7 +575,16 @@ interface AppContextValue {
     patch: Partial<
       Pick<
         ChatThread,
-        "title" | "personaId" | "vibeMode" | "temperature" | "modelOverride" | "providerOverride"
+        | "title"
+        | "personaId"
+        | "vibeMode"
+        | "temperature"
+        | "modelOverride"
+        | "providerOverride"
+        | "pinnedMemory"
+        | "autoSummary"
+        | "memoryUpdatedAt"
+        | "lastSummaryUserCount"
       >
     >
   ) => void;
@@ -1774,7 +1783,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       patch: Partial<
         Pick<
           ChatThread,
-          "title" | "personaId" | "vibeMode" | "temperature" | "modelOverride" | "providerOverride"
+          | "title"
+          | "personaId"
+          | "vibeMode"
+          | "temperature"
+          | "modelOverride"
+          | "providerOverride"
+          | "pinnedMemory"
+          | "autoSummary"
+          | "memoryUpdatedAt"
+          | "lastSummaryUserCount"
         >
       >
     ) => {

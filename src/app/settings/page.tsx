@@ -305,21 +305,39 @@ export default function SettingsPage() {
         </div>
 
         {/* Custom Model ID */}
-        <div>
-          <label className="mb-1.5 block text-xs font-semibold text-zinc-300">
-            Active Model ID (editable for any free model slug)
-          </label>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label className="font-semibold text-zinc-300">
+              Custom Model ID (Groq or OpenRouter)
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                const defaultId =
+                  settings.provider === "groq"
+                    ? "openai/gpt-oss-120b"
+                    : "meta-llama/llama-3.3-70b-instruct:free";
+                updateSettings({ model: defaultId });
+              }}
+              className="text-[11px] font-medium text-accent-hover hover:text-[#E2B8B8]"
+            >
+              Reset default
+            </button>
+          </div>
           <input
             type="text"
             value={settings.model}
             onChange={(e) => updateSettings({ model: e.target.value })}
             placeholder={
               settings.provider === "groq"
-                ? "openai/gpt-oss-120b"
+                ? "openai/gpt-oss-120b or qwen/qwen3.8-27b"
                 : "meta-llama/llama-3.3-70b-instruct:free"
             }
             className="w-full rounded-xl border border-white/10 bg-surface px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-accent/60"
           />
+          <p className="text-[11px] text-zinc-500">
+            Plug in any dedicated RP or less-filtered model ID for {settings.provider === "groq" ? "Groq" : "OpenRouter"} without editing code.
+          </p>
         </div>
 
         {/* Default Vibe & Temp */}
@@ -328,12 +346,17 @@ export default function SettingsPage() {
             <label className="mb-1.5 block text-xs font-semibold text-zinc-300">
               Default Response Vibe
             </label>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {(Object.keys(VIBE_CONFIGS) as VibeMode[]).map((mode) => (
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => updateSettings({ defaultVibeMode: mode })}
+                  onClick={() =>
+                    updateSettings({
+                      defaultVibeMode: mode,
+                      defaultTemperature: VIBE_CONFIGS[mode].defaultTemperature,
+                    })
+                  }
                   className={cn(
                     "rounded-xl border py-2 text-xs font-semibold transition",
                     settings.defaultVibeMode === mode
@@ -357,7 +380,7 @@ export default function SettingsPage() {
             <input
               type="range"
               min={0.2}
-              max={1.3}
+              max={1.4}
               step={0.05}
               value={settings.defaultTemperature}
               onChange={(e) =>
