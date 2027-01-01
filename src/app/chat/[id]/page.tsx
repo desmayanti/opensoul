@@ -80,7 +80,9 @@ function ChatRoomInner() {
   const [editDraft, setEditDraft] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [missingKeyNotice, setMissingKeyNotice] = useState(false);
+  const [failedRetryPending, setFailedRetryPending] = useState(false);
   const [activeModelLabel, setActiveModelLabel] = useState("");
+  const isSendingRef = useRef(false);
 
   // Single shared action menu + selectable text modal (zero per-bubble overhead)
   const [menuMessage, setMenuMessage] = useState<ChatMessage | null>(null);
@@ -421,6 +423,7 @@ function ChatRoomInner() {
           }
           if (errorCode === "NO_API_KEY" || res.headers.get("X-OpenSoul-Mode") === "no-key") {
             setMissingKeyNotice(true);
+            setFailedRetryPending(!opts.appendVariant && !opts.continueMode);
             cleanupEmptyPlaceholder();
             showToast("Add a free API key in Settings to start live chat", "info");
             return;
@@ -432,6 +435,7 @@ function ChatRoomInner() {
         const providerHeader = res.headers.get("X-OpenSoul-Provider") || "";
         const keySource = res.headers.get("X-OpenSoul-Key-Source") || "";
         setMissingKeyNotice(false);
+        setFailedRetryPending(false);
         setActiveModelLabel(
           `${providerHeader} · ${modelHeader}${keySource === "server" ? " (Server key)" : ""}`
         );
@@ -523,6 +527,9 @@ function ChatRoomInner() {
           const message = err instanceof Error ? err.message : "Could not generate response";
           showToast(message, "error");
           cleanupEmptyPlaceholder();
+          if (!opts.appendVariant && !opts.continueMode) {
+            setFailedRetryPending(true);
+          }
         }
       } finally {
         setIsStreaming(false);
@@ -747,8 +754,13 @@ function ChatRoomInner() {
     setEditingMsgId(null);
     setMenuMessage(null);
     setSelectModalText(null);
+    setFailedRetryPending(false);
     setVisibleCount(MESSAGE_PAGE_SIZE);
     setInput("");
+    if (textareaRef.current) {
+      textareaRef.current.value = "";
+      textareaRef.current.style.height = "auto";
+    }
     setActiveModelLabel("");
 
     if (!isNewRoute) {
@@ -778,8 +790,19 @@ function ChatRoomInner() {
   };
 
   const handleSend = async () => {
-    const trimmed = input.trim();
-    if (!trimmed || isStreaming) return;
+    const rawValue = textareaRef.current ? textareaRef.current.value : input;
+    const trimmed = rawValue.trim();
+    if (!trimmed || isStreamingRef.current || isSendingRef.current) return;
+
+    isSendingRef.current = true;
+    setFailedRetryPending(false);
+
+    // Clear composer immediately (React state + raw DOM value for Android IME buffers)
+    setInput("");
+    if (textareaRef.current) {
+      textareaRef.current.value = "";
+      textareaRef.current.style.height = "auto";
+    }
 
     const now = new Date().toISOString();
     const userMsg: ChatMessage = {
@@ -799,29 +822,74 @@ function ChatRoomInner() {
       { role: "user" as const, content: trimmed },
     ];
 
-    setInput("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-    }
+    try {
+      let sessionId: string | null = null;
+      try {
+        sessionId = ensureSessionCommitted([userMsg]);
+      } catch (err) {
+        setInput(trimmed);
+        if (textareaRef.current) {
+          textareaRef.current.value = trimmed;
+        }
+        showToast(
+          err instanceof Error ? err.message : "Could not send message",
+          "error"
+        );
+        return;
+      }
 
-    const sessionId = ensureSessionCommitted([userMsg]);
-    if (!sessionId) return;
-    await runCompletion({ sessionId, historyMessages: nextHistory });
+      if (!sessionId) {
+        setInput(trimmed);
+        if (textareaRef.current) {
+          textareaRef.current.value = trimmed;
+        }
+        showToast("Could not send message — please try again", "error");
+        return;
+      }
+
+      await runCompletion({ sessionId, historyMessages: nextHistory });
+    } finally {
+      isSendingRef.current = false;
+    }
+  };
+
+  const handleRetryLastTurn = async () => {
+    if (isStreamingRef.current || isSendingRef.current) return;
+    isSendingRef.current = true;
+    setFailedRetryPending(false);
+    try {
+      const history = chat.messages.map((m) => ({
+        role: m.role,
+        content: getActiveMessageText(m),
+      }));
+      const sessionId = ensureSessionCommitted();
+      if (!sessionId) return;
+      await runCompletion({ sessionId, historyMessages: history });
+    } finally {
+      isSendingRef.current = false;
+    }
   };
 
   const handleContinue = async () => {
-    if (isStreaming) return;
-    const history = chat.messages.map((m) => ({
-      role: m.role,
-      content: getActiveMessageText(m),
-    }));
-    const sessionId = ensureSessionCommitted();
-    if (!sessionId) return;
-    await runCompletion({ sessionId, historyMessages: history, continueMode: true });
+    if (isStreamingRef.current || isSendingRef.current) return;
+    isSendingRef.current = true;
+    setFailedRetryPending(false);
+    try {
+      const history = chat.messages.map((m) => ({
+        role: m.role,
+        content: getActiveMessageText(m),
+      }));
+      const sessionId = ensureSessionCommitted();
+      if (!sessionId) return;
+      await runCompletion({ sessionId, historyMessages: history, continueMode: true });
+    } finally {
+      isSendingRef.current = false;
+    }
   };
 
   const handleReset = () => {
     abortRef.current?.abort();
+    setFailedRetryPending(false);
     if (isDraft) {
       const openingText = replaceTemplateTokens(
         character.firstMessage,
@@ -859,6 +927,7 @@ function ChatRoomInner() {
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
+      if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       void handleSend();
     }
@@ -1067,6 +1136,18 @@ function ChatRoomInner() {
       {/* Bottom Solid Composer (zero backdrop-blur) */}
       <footer className="relative z-20 shrink-0 border-t border-white/8 bg-[#0B0B0E]/95 px-3 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
         <div className="mx-auto max-w-3xl">
+          {failedRetryPending && !isStreaming && chat.messages[chat.messages.length - 1]?.role === "user" && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-accent-border/55 bg-[#180A0B] px-3 py-1.5 text-[11.5px] text-zinc-200">
+              <span>Reply didn&apos;t go through — your message is saved above.</span>
+              <button
+                type="button"
+                onClick={() => void handleRetryLastTurn()}
+                className="shrink-0 rounded-full border border-accent/60 bg-accent-burgundy/70 px-2.5 py-0.5 text-[11px] font-semibold text-slate-50 transition hover:bg-accent-primary"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           <div className="flex items-end gap-2">
             <button
               type="button"

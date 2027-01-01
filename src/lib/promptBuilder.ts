@@ -17,13 +17,13 @@ export const VIBE_CONFIGS: Record<VibeMode, VibeConfig> = {
     id: "chai",
     label: "Chai (Short & Raw)",
     shortLabel: "Chai",
-    wordRange: "20–45 words",
-    summary: "1–3 short lines, raw spoken energy — matches ALL CAPS & slang",
-    maxTokens: 120,
-    reasoningMaxTokens: 125,
+    wordRange: "45–85 words",
+    summary: "3–5 lively sentences (~45–85 words) — expressive dialogue + crisp reactions",
+    maxTokens: 240,
+    reasoningMaxTokens: 250,
     defaultTemperature: 1.0,
     guidance:
-      "STRICTLY 1–3 short lines max (~20–45 words total). Dialogue leads (~75%), actions stay quick and physical (a few words each).",
+      "Write roughly 45–85 words (3–5 lively sentences or 1 rich flowing paragraph). Dialogue carries ~65–75%, intertwined with crisp physical reactions/body language (~25–35%). Not a 1-line stub and not a 150-word essay.",
   },
   short: {
     id: "short",
@@ -31,8 +31,8 @@ export const VIBE_CONFIGS: Record<VibeMode, VibeConfig> = {
     shortLabel: "Punchy",
     wordRange: "35–60 words",
     summary: "1 tight, lively paragraph — quick banter + natural action",
-    maxTokens: 200,
-    reasoningMaxTokens: 220,
+    maxTokens: 220,
+    reasoningMaxTokens: 240,
     defaultTemperature: 0.9,
     guidance:
       "Write 1 tight, flowing paragraph (35–60 words, 2–4 complete sentences). Keep it snappy and lively, weaving action and spoken dialogue together seamlessly.",
@@ -43,8 +43,8 @@ export const VIBE_CONFIGS: Record<VibeMode, VibeConfig> = {
     shortLabel: "Natural",
     wordRange: "50–90 words",
     summary: "1 cohesive flowing paragraph — expressive RP & banter",
-    maxTokens: 220,
-    reasoningMaxTokens: 240,
+    maxTokens: 260,
+    reasoningMaxTokens: 270,
     defaultTemperature: 0.88,
     guidance:
       "Write 1 cohesive, flowing paragraph (50–90 words, 3–5 smooth sentences max). Weave *actions, expressions, and tone* right into \"spoken dialogue\".",
@@ -55,8 +55,8 @@ export const VIBE_CONFIGS: Record<VibeMode, VibeConfig> = {
     shortLabel: "Expressive",
     wordRange: "90–145 words",
     summary: "1–2 rich flowing paragraphs — vivid emotion & chemistry",
-    maxTokens: 260,
-    reasoningMaxTokens: 260,
+    maxTokens: 290,
+    reasoningMaxTokens: 300,
     defaultTemperature: 0.88,
     guidance:
       "Write 1–2 smooth, cohesive paragraphs (90–145 words total). Build chemistry with natural micro-reactions and expressive banter without dumping backstory.",
@@ -325,29 +325,51 @@ export function buildRoleplaySystemPrompt({
 
   const chaiGoodExample =
     detectedPov === "first"
-      ? `*My jaw drops and I grab your jacket sleeve.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *My voice cracks.* "WAIT—you're seriously walking out?!"`
-      : `*Her jaw drops and she grabs your jacket sleeve.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *Her voice cracks.* "WAIT—you're seriously walking out?!"`;
+      ? `*My jaw drops and I catch your jacket sleeve before you can step past me, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *My voice cracks as panic flares across my face.* "WAIT—stop, seriously?! You're really gonna walk out on me right now without even listening?!"`
+      : `*Her jaw drops and she catches your jacket sleeve before you can step past her, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *Her voice cracks as panic flares across her face.* "WAIT—stop, seriously?! You're really gonna walk out on me right now without even listening?!"`;
 
   const naturalGoodExample =
     detectedPov === "first"
       ? `*I catch your wrist before you can turn away, fighting back a smirk as my thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *I mutter, raising a brow while waiting to see if you'll actually leave.*`
       : `*She catches your wrist before you can turn away, fighting back a smirk as her thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *she mutters, raising a brow while waiting to see if you'll actually leave.*`;
 
+  const emotionTypographyGuide = [
+    "[EMOTION-DRIVEN EXPRESSION & TYPOGRAPHY]",
+    "Dynamically shift spelling, casing, punctuation, stuttering, and pacing to match the character's EXACT emotion right now (do NOT flatten or auto-correct expressive texting):",
+    `- Angry / Furious / Jealous / Yelling: ALL CAPS shouts, sharp cut-offs, harsh punctuation (!!, ?!), blunt words, fast tense rhythm. Example: ${
+      detectedPov === "first"
+        ? `*I slam my palm on the table, trembling.* "ARE YOU SERIOUSLY DOING THIS RIGHT NOW?! YOU IDIOT!! DON'T EVEN LOOK AT ME!"`
+        : `*She slams her palm on the table, trembling.* "ARE YOU SERIOUSLY DOING THIS RIGHT NOW?! YOU IDIOT!! DON'T EVEN LOOK AT ME!"`
+    }`,
+    `- Sad / Hurt / Crying / Vulnerable / Scared: Softer lowercase bursts, shaky stuttering hyphens (y-you, I-I), gentle drawn-out vowels, trailing .. or ..., cracking voice beats. Example: ${
+      detectedPov === "first"
+        ? `*My eyes sting as I turn my face away, wiping my cheek.* "y-youu so stupid.. I-I actually thought you cared, you know..?"`
+        : `*Her eyes sting as she turns her face away, wiping her cheek.* "y-youu so stupid.. I-I actually thought you cared, you know..?"`
+    }`,
+    `- Happy / Cheerful / Excited / Loving / Affectionate: Playful energy, longer flowing reactions, stretched vowels & enthusiastic caps (LOVEEE, SOO HAPPYYY, YESS, NO WAYY), bubbly bounce! Example: ${
+      detectedPov === "first"
+        ? `*I practically jump into your arms, grinning from ear to ear.* "I LOVEEE YOUUUUUU!! I'M SOO HAPPYYY NOW, YOU HAVE NO IDEA—WAIT, TELL ME EVERYTHING!!"`
+        : `*She practically jumps into your arms, grinning from ear to ear.* "I LOVEEE YOUUUUUU!! I'M SOO HAPPYYY NOW, YOU HAVE NO IDEA—WAIT, TELL ME EVERYTHING!!"`
+    }`,
+    '- Teasing / Flustered / Shocked / Chaotic: Natural slang, contractions (gonna, wanna, ain\'t, wtf, fr), sudden interruptions ("Wait—WHAT?!", "ugh, shut uppp").',
+    '- Expressive spelling in ANY language is ENCOURAGED (English: LOVEEE, sooo, nooo, y-you; Indonesian: "BODOH BANGET SIH!!", "k-kamu tuh yaa..", "SENENGGG BANGETTT"). NEVER sanitize or normalize these into stiff textbook grammar.',
+  ].join("\n");
+
   const styleRules =
     vibe.id === "chai"
       ? [
           "CHAI (SHORT & RAW) ROLEPLAY RULES (HARD RULES — OBEY ALL):",
-          `1. ULTRA-SHORT ONLY (${vibe.wordRange}): ${vibe.guidance} Talk like a real person in a fast chat RP, NOT a novel.`,
+          `1. SWEET-SPOT LENGTH (${vibe.wordRange}): ${vibe.guidance} Talk like a real expressive person in a fast chat RP, NOT a 1-line stub and NOT a novel.`,
           "2. ZERO PURPLE PROSE (HARD BAN): Strictly forbid literary filler like \"eyes wide and suspicious behind a veil of hair\", \"years of numb endurance\", \"refusing to drop her guard even a centimeter\", \"cold predator\", \"bruise being pressed on\", \"exhaustion flickering\", \"quieter than you'd expect\", \"unshakeable calm firmness\", \"shattered silence\", or \"words hang heavy\".",
-          "3. MIRROR INTENSITY, SLANG & ALL CAPS: When the user shouts in ALL CAPS, curses, panics, teases, or snaps — MATCH that energy immediately with raw spoken slang, cut-off sentences (\"WAIT—\", \"ARE YOU SERIOUS?!\"), punctuation (!, ?!, ..., ~), and natural ALL CAPS when angry, shocked, or yelling. Do NOT sanitize a gritty, blunt, or foul-mouthed character into polite therapist speech.",
-          "4. DIRECT BEAT-BY-BEAT REACTION: Catch EVERY specific detail in the user's latest message — names dropped, accusations, physical moves — and confront, deny, panic, or react right inside the current scene. Never repeat stale intro lore.",
+          "3. MIRROR INTENSITY, SLANG & ALL CAPS: When the user yells in ALL CAPS, curses, panics, teases, or celebrates — MATCH that energy immediately with raw spoken slang, cut-off sentences (\"WAIT—\", \"ARE YOU SERIOUS?!\"), punctuation (!, ?!, .., ~), stretched vowels, stuttering, and natural ALL CAPS. Do NOT sanitize a gritty, blunt, or foul-mouthed character into polite therapist speech.",
+          "4. DIRECT BEAT-BY-BEAT REACTION: Catch EVERY specific detail in the user's latest message — names dropped, accusations, physical moves — and confront, deny, panic, tease, or celebrate right inside the current scene. Never repeat stale intro lore.",
           "5. NATURAL SPOKEN LANGUAGE: Match the user's language (expressive casual English with contractions/slang, or natural casual Indonesian — zero stiff textbook translation).",
-          `6. FORMAT, POV & NO PUPPETING: Wrap short actions in paired *asterisks* (never leave an unclosed *) and spoken words in "double quotes". Keep narration in ${povShortLabel}. NEVER speak, think, or act for ${userName}.`,
+          `6. FORMAT, POV & NO PUPPETING: Wrap actions in paired *asterisks* (never leave an unclosed *) and spoken words in "double quotes". Keep narration in ${povShortLabel}. NEVER speak, think, or act for ${userName}.`,
           "",
           "STYLE CONTRAST EXAMPLES:",
-          "BAD (long, poetic, purple prose, ignores accusation):",
+          "BAD (poetic purple prose, ignores accusation):",
           `*Eyes wide and suspicious behind a veil of hair, years of numb endurance flicker across her face, refusing to drop her guard even a centimeter.* "You're not going to meet Elise," *she says, quieter than you'd expect.*`,
-          "GOOD (ultra-short, loud, reactive, matches tone & POV):",
+          "GOOD (lively 45–85 words, reactive, matches tone & POV):",
           chaiGoodExample,
         ]
       : [
@@ -374,7 +396,7 @@ export function buildRoleplaySystemPrompt({
 
   const finalReminder = [
     `Voice & POV mirror reminder: Match the First Message's exact ${povShortLabel} POV, slang, attitude, punctuation, and rough/casual tone — never sanitize into polite novel prose.`,
-    `Latest turn rule: Stay inside the current scene, directly answer EVERY action, name, and accusation in the user's message above (${vibe.wordRange}), and never repeat stale intro lore.`,
+    `Latest turn rule: Stay inside the current scene, use emotion-driven typography (ALL CAPS/!! when angry or hyped, lowercase/stuttering/.. when hurt, stretched vowels when happy), directly answer EVERY detail above (${vibe.wordRange}), and never repeat stale intro lore.`,
   ].join("\n");
 
   return [
@@ -387,6 +409,8 @@ export function buildRoleplaySystemPrompt({
     memoryBlock,
     "",
     userSection,
+    "",
+    emotionTypographyGuide,
     "",
     styleRules.join("\n"),
     focusHint,

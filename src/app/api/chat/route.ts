@@ -97,8 +97,8 @@ function buildChaiFewShotMessages(
     {
       role: "assistant",
       content: isFirst
-        ? '*I roll my eyes and smirk.* "What? Can\'t I look for a second? Relax, you\'re fine."'
-        : `*${subj} rolls ${poss} eyes and smirks.* "What? Can't I look for a second? Relax, you're fine."`,
+        ? `*I roll my eyes, leaning against the wall with a teasing smirk.* "What, can't I look for a second? Relax, you're kinda cute when you get all flustered like that—seriously, stop making that face or I'm gonna laugh."`
+        : `*${subj} rolls ${poss} eyes, leaning against the wall with a teasing smirk.* "What, can't I look for a second? Relax, you're kinda cute when you get all flustered like that—seriously, stop making that face or I'm gonna laugh."`,
     },
     {
       role: "user",
@@ -107,15 +107,71 @@ function buildChaiFewShotMessages(
     {
       role: "assistant",
       content: isFirst
-        ? '*I whip around, eyes wide.* "HEY—don\'t yell at me! I\'m NOT lying, are you kidding me?!"'
-        : `*${subj} whips around, eyes wide.* "HEY—don't yell at me! I'm NOT lying, are you kidding me?!"`,
+        ? `*I whip around, heart hammering as I step right up to you.* "HEY—don't yell at me like that!! I'm NOT lying, are you kidding me right now?! Ask me straight up instead of blowing up!!"`
+        : `*${subj} whips around, heart hammering as ${subj.toLowerCase()} steps right up to you.* "HEY—don't yell at me like that!! I'm NOT lying, are you kidding me right now?! Ask me straight up instead of blowing up!!"`,
     },
     {
       role: "system",
       content:
-        "[END STYLE EXAMPLES — Real conversation starts next. Match ONLY the short length, contractions, and energy—ignore example plot content.]",
+        "[END STYLE EXAMPLES — Real conversation starts next. Match ONLY the lively 45-85 word rhythm, contractions, and emotion-matched typography—ignore example plot content.]",
     },
   ];
+}
+
+function buildMoodEnergyHint(lastUserMsg: string, isChai: boolean): {
+  hint: string;
+  isIntense: boolean;
+} {
+  const letters = lastUserMsg.replace(/[^a-zA-Z]/g, "");
+  const upperRatio =
+    letters.length > 0
+      ? (letters.match(/[A-Z]/g)?.length ?? 0) / letters.length
+      : 0;
+  const isYelling = upperRatio > 0.45 || /[?!]{2,}/.test(lastUserMsg);
+  const angryKeywords =
+    /\b(angry|furious|mad|hate|idiot|stupid|shut up|wtf|damn|hell|slap|cheat|liar|marah|benci|bodoh|gila|anjir|bangsat|diam|bohong|selingkuh|tampar)\b/i.test(
+      lastUserMsg
+    );
+  const sadKeywords =
+    /\b(cry|crying|cried|tears|sad|hurt|scared|afraid|sorry|leave me|broken|alone|heartbreak|nangis|menangis|sedih|sakit|takut|maaf|sendirian|hancur|kecewa)\b/i.test(
+      lastUserMsg
+    );
+  const happyKeywords =
+    /\b(love|lov+e+|miss you|happy|happ+y+|excited|yay|yess+|best|marry|kiss|hug|thank|amazing|awesome|cute|adorable|cinta|sayang|senang|seneng+|bahagia|peluk|cium|makasih|kangen|lucu|gemes|yeay)\b/i.test(
+      lastUserMsg
+    );
+
+  // Prioritize angry/yelling > sad/vulnerable > happy/excited > default casual
+  if (isYelling && happyKeywords && !angryKeywords) {
+    return {
+      isIntense: true,
+      hint: "SCENE IS SUPER EXCITED/HAPPY/LOVING. Match with bubbly cheerful energy, stretched vowels & enthusiastic caps (LOVEEE, SOO HAPPYYY, YESS / SENENGGG BANGETTT), playful bounce, 45-85 words! Do NOT flatten expressive spelling.",
+    };
+  }
+  if (isYelling || angryKeywords) {
+    return {
+      isIntense: true,
+      hint: "USER IS YELLING/ANGRY/INTENSE. React immediately with raw emotion, ALL CAPS shouts, harsh punctuation (!!, ?!), fast spoken slang, 45-85 words MAX (3-5 punchy lines). NO calm poetic descriptions.",
+    };
+  }
+  if (sadKeywords) {
+    return {
+      isIntense: true,
+      hint: "SCENE IS SAD/HURT/VULNERABLE. Use softer lowercase bursts, shaky stuttering hyphens (y-you, I-I / k-kamu), gentle drawn-out vowels, trailing .. or ..., and raw cracking emotion (45-85 words). Do NOT flatten expressive spelling.",
+    };
+  }
+  if (happyKeywords) {
+    return {
+      isIntense: false,
+      hint: "SCENE IS HAPPY/WARM/AFFECTIONATE. Match with cheerful playful energy, stretched vowels and enthusiastic caps when natural (LOVEEE, SOO HAPPYYY / SENENGGG BANGETTT), 45-85 lively words. Do NOT flatten expressive spelling.",
+    };
+  }
+  return {
+    isIntense: false,
+    hint: isChai
+      ? "Target 45-85 words (3-5 lively sentences): expressive dialogue (~70%) + crisp actions. Use natural contractions, slang, and emotion-matched typography (ALL CAPS when loud, stuttering/lowercase/.. when hurt, stretched vowels when hyped). React directly to the user's exact words."
+      : "React directly to the user's exact words with natural contractions and emotion-matched typography.",
+  };
 }
 
 function flattenSystemMessages(messages: ApiMessage[]): ApiMessage[] {
@@ -425,21 +481,12 @@ export async function POST(req: NextRequest) {
     const detectedPov = detectFirstMessagePov(resolvedFirstMessage, charShortName);
     const thirdPronoun = detectThirdPersonPronoun(body.character);
 
-    // Dynamic Energy Detector — inspect the user's latest message directly
+    // Dynamic Mood & Energy Detector — inspect the user's latest message directly
     const lastUserMsg =
       !continueMode && lastHistoryMsg?.role === "user"
         ? lastHistoryMsg.content
         : "";
-    const letters = lastUserMsg.replace(/[^a-zA-Z]/g, "");
-    const upperRatio =
-      letters.length > 0
-        ? (letters.match(/[A-Z]/g)?.length ?? 0) / letters.length
-        : 0;
-    const isYelling = upperRatio > 0.45 || /[?!]{2,}/.test(lastUserMsg);
-
-    const energyHint = isYelling
-      ? "USER IS YELLING/INTENSE. React immediately with raw emotion, loud ALL CAPS phrasing, fast spoken slang, 1-2 punchy lines MAX. NO calm poetic descriptions."
-      : "Keep it short (20-45 words), casual, natural contractions, react directly to the user's exact words.";
+    const { hint: energyHint, isIntense } = buildMoodEnergyHint(lastUserMsg, isChai);
 
     const systemPrompt = buildRoleplaySystemPrompt({
       character: body.character,
@@ -478,7 +525,7 @@ export async function POST(req: NextRequest) {
     } else if (lastHistoryMsg?.role === "user") {
       // Insert energyHint right before the final user message for maximum obedience
       apiMessages.push(...sanitizedHistory.slice(0, -1));
-      if (isChai || isYelling) {
+      if (isChai || isIntense) {
         apiMessages.push({ role: "system", content: energyHint });
       }
       apiMessages.push(lastHistoryMsg);
@@ -535,7 +582,7 @@ export async function POST(req: NextRequest) {
       }
 
       const minimalEffort = getGroqMinimalReasoningEffort(attempt.provider, attempt.model);
-      // Hard tight output caps (120 for Chai, 200-260 for others — never 640!)
+      // Sweet-spot output caps (240 for Chai, 220-290 for other vibes)
       const maxTokens = getVibeMaxTokens(vibeMode, false);
 
       const makePayload = (opts: {
