@@ -47,13 +47,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           <div
             key={toast.id}
             className={cn(
-              "pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-medium text-white shadow-2xl backdrop-blur-xl transition-all animate-[toastIn_0.22s_ease-out]",
+              "pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-medium text-white transition-all animate-[toastIn_0.22s_ease-out]",
               toast.kind === "success" &&
-                "border-emerald-500/30 bg-[#121614]/95",
+                "border-emerald-500/35 bg-[#121614]",
               toast.kind === "error" &&
-                "border-accent/40 bg-[#180A0B]/95",
+                "border-accent/45 bg-[#180A0B]",
               toast.kind === "info" &&
-                "border-white/15 bg-surface-elevated/95"
+                "border-white/15 bg-surface-elevated"
             )}
           >
             {toast.kind === "success" && (

@@ -23,7 +23,7 @@ export function CharacterCard({
       type="button"
       onClick={onClick}
       className={cn(
-        "group relative aspect-3/4 w-full overflow-hidden rounded-2xl border border-white/8 bg-surface text-left shadow-lg transition-all duration-300 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-accent-burgundy/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        "group relative aspect-3/4 w-full overflow-hidden rounded-2xl border border-white/8 bg-surface text-left transition hover:border-accent/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
         className
       )}
     >
@@ -44,19 +44,19 @@ export function CharacterCard({
       {/* Top-left featured / draft pill */}
       <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
         {character.visibility === "draft" && (
-          <span className="rounded-full border border-amber-400/30 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200 backdrop-blur-md">
+          <span className="rounded-full border border-amber-400/35 bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
             Draft
           </span>
         )}
         {character.joinedCharacterIds.length > 0 && (
-          <span className="rounded-full border border-accent-hover/30 bg-accent/20 px-2 py-0.5 text-[10px] font-semibold text-[#EFE0E0] backdrop-blur-md">
+          <span className="rounded-full border border-accent-hover/40 bg-accent-burgundy/85 px-2 py-0.5 text-[10px] font-semibold text-[#EFE0E0]">
             +{character.joinedCharacterIds.length} Cast
           </span>
         )}
       </div>
 
       {/* Top-right chat count badge */}
-      <div className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-full border border-white/10 bg-black/55 px-2 py-0.5 text-[11px] font-semibold text-zinc-100 backdrop-blur-md">
+      <div className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-full border border-white/10 bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-zinc-100">
         <MessageSquare className="h-2.5 w-2.5 text-accent-hover" />
         <span>{formatCount(character.chatCount)}</span>
       </div>
@@ -82,7 +82,7 @@ export function CharacterCard({
             {character.tags.slice(0, 2).map((tag) => (
               <span
                 key={tag}
-                className="rounded-full border border-white/10 bg-white/7 px-2 py-0.5 text-[9.5px] font-medium lowercase tracking-wide text-zinc-200 backdrop-blur-sm"
+                className="rounded-full border border-white/10 bg-black/60 px-2 py-0.5 text-[9.5px] font-medium lowercase tracking-wide text-zinc-200"
               >
                 {tag}
               </span>

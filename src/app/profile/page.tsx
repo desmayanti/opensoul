@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -22,10 +23,17 @@ import { useToast } from "@/context/ToastContext";
 import { Avatar } from "@/components/Avatar";
 import { AuthGate } from "@/components/AuthGate";
 import { CharacterCard } from "@/components/CharacterCard";
-import { CharacterPreviewModal } from "@/components/CharacterPreviewModal";
-import { PersonaModal } from "@/components/PersonaModal";
 import { DEFAULT_AVATAR_PRESETS, PERSONALITY_TRAITS } from "@/lib/authUtils";
 import { cn, compressImageFile } from "@/lib/utils";
+
+const CharacterPreviewModal = dynamic(
+  () => import("@/components/CharacterPreviewModal").then((m) => m.CharacterPreviewModal),
+  { ssr: false }
+);
+const PersonaModal = dynamic(
+  () => import("@/components/PersonaModal").then((m) => m.PersonaModal),
+  { ssr: false }
+);
 
 type BotFilter = "all" | "public" | "private";
 
@@ -95,7 +103,7 @@ function ProfilePageInner() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 512, 0.85);
+      const compressed = await compressImageFile(file, 256, 0.7);
       setDraftAvatar(compressed);
       showToast("Profile photo ready", "success");
     } catch {
@@ -256,13 +264,13 @@ function ProfilePageInner() {
       {/* Inline Profile Editor Modal */}
       {editingProfile && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-60 flex items-center justify-center bg-black/75 p-4"
           onClick={() => setEditingProfile(false)}
         >
           <form
             onSubmit={handleSaveProfile}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-3xl border border-accent-border/50 bg-surface p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:p-6"
+            className="max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-3xl border border-accent-border/50 bg-surface p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-bold text-slate-50">Edit Profile</h2>
@@ -572,7 +580,7 @@ function ProfilePageInner() {
                       router.push(`/create?edit=${char.id}`);
                     }}
                     aria-label={`Edit ${char.name}`}
-                    className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/70 text-white backdrop-blur-md hover:bg-accent"
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/80 text-white hover:bg-accent"
                   >
                     <Pencil className="h-3 w-3" />
                   </button>
@@ -580,7 +588,7 @@ function ProfilePageInner() {
                     type="button"
                     onClick={(e) => handleDeleteBot(e, char)}
                     aria-label={`Delete ${char.name}`}
-                    className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/70 text-[#EFE0E0] backdrop-blur-md hover:bg-accent-primary"
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/80 text-[#EFE0E0] hover:bg-accent-primary"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>

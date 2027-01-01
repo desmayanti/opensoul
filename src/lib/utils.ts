@@ -63,7 +63,7 @@ export function buildPollinationsUrl(prompt: string, seed?: number): string {
   return `https://image.pollinations.ai/prompt/${encodeURIComponent(styled)}?${params.toString()}`;
 }
 
-export function compressImageFile(file: File, maxDimension = 900, quality = 0.84): Promise<string> {
+export function compressImageFile(file: File, maxDimension = 320, quality = 0.7): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Could not read image file."));

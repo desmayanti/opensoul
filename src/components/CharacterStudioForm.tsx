@@ -103,7 +103,7 @@ export function CharacterStudioForm({ editCharacterId }: CharacterStudioFormProp
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 900, 0.84);
+      const compressed = await compressImageFile(file, 320, 0.7);
       setAvatarUrl(compressed);
       showToast("Avatar uploaded and optimized", "success");
     } catch {
@@ -218,8 +218,7 @@ export function CharacterStudioForm({ editCharacterId }: CharacterStudioFormProp
   return (
     <div className="space-y-6">
       {/* Magic AI Auto-Generate Card */}
-      <section className="relative overflow-hidden rounded-3xl border border-accent/25 bg-linear-to-br from-accent-burgundy/35 via-surface-elevated to-surface p-4 sm:p-5">
-        <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-accent/15 blur-3xl" />
+      <section className="relative overflow-hidden rounded-3xl border border-accent/25 bg-surface p-4 sm:p-5">
         <div className="relative space-y-3">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent/20 text-[#E2B8B8]">

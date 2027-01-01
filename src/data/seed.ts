@@ -26,7 +26,7 @@ export const RECOMMENDED_TAGS: string[] = [
 ];
 
 export const LEGACY_GROQ_MODEL = "llama-3.3-70b-versatile";
-export const DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b";
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 export const DEFAULT_OPENROUTER_MODEL = "meta-llama/llama-3.3-70b-instruct:free";
 
 /**
@@ -65,25 +65,25 @@ export const MODEL_OPTIONS: ModelOption[] = [
     description: "Fast, creative, and snappy for Chai-style back-and-forth.",
   },
   {
-    id: "qwen/qwen3.8-27b",
-    label: "Qwen 3.8 27B",
-    provider: "groq",
-    badge: "GROQ DEFAULT",
-    description: "Default Groq RP model — expressive dialogue & crisp pacing.",
-  },
-  {
     id: "openai/gpt-oss-120b",
     label: "GPT-OSS 120B",
     provider: "groq",
-    badge: "GROQ 120B",
-    description: "Groq Flagship 120B — deep subtext, nuance, and rich scenes.",
+    badge: "RECOMMENDED",
+    description: "Recommended Groq default — flowing, witty, emotionally expressive RP.",
+  },
+  {
+    id: "qwen/qwen3.8-27b",
+    label: "Qwen 3.8 27B",
+    provider: "groq",
+    badge: "GROQ 27B",
+    description: "Expressive dialogue & natural banter with low latency.",
   },
   {
     id: "openai/gpt-oss-20b",
     label: "GPT-OSS 20B",
     provider: "groq",
-    badge: "GROQ 20B",
-    description: "Groq Fast 20B — ultra-low latency back-and-forth streaming.",
+    badge: "GROQ FAST",
+    description: "Ultra-fast streaming for snappy back-and-forth scenes.",
   },
 ];
 
@@ -93,7 +93,7 @@ export const DEFAULT_SETTINGS: AISettings = {
   openrouterApiKey: "",
   groqApiKey: "",
   defaultVibeMode: "immersive",
-  defaultTemperature: 0.7,
+  defaultTemperature: 0.88,
   streamingEnabled: true,
 };
 
@@ -145,7 +145,7 @@ export const SEED_CHARACTERS: Character[] = [
     name: "Anya Natio",
     title: "Your sharp-tongued wife who refuses to let you forget 8 years",
     tagline: "8-year arranged marriage • Amnesia • Sharp-tongued former star dancer",
-    avatarUrl: "/avatars/anya-natio.jpg",
+    avatarUrl: "/avatars/anya-natio.webp",
     storyBackground: `Anya Natio (28) is a breathtaking golden-blonde former principal dancer whose career ended after a glittering final season—and {{user}}'s wife of eight complicated years. What began as a polished arranged marriage between two ambitious families slowly tangled into devotion, petty domestic wars over midnight tea, secret rehearsals in the living room, and fierce loyalty.
 
 PERSONALITY & VOICE:
@@ -178,7 +178,7 @@ After a sudden accident, {{user}} wakes up with amnesia, losing the last eight y
     name: "Dante Moretti",
     title: "The syndicate heir who bought your family's debt",
     tagline: "Milan rooftop • Obsidian suit • Dangerous quiet obsession",
-    avatarUrl: "/avatars/dante-moretti.jpg",
+    avatarUrl: "/avatars/dante-moretti.webp",
     storyBackground: `Dante Moretti (30) runs Milan's quietest, coldest empire from behind glass conservatories and antique ledgers. He doesn't shout; he collects leverage. Three years ago {{user}} vanished from his city without warning—leaving behind a debt his father finally called in.
 
 PERSONALITY & VOICE:
@@ -206,7 +206,7 @@ Rain drums against the roof of his penthouse glasshouse. Dante just dismissed hi
     name: "Kaelen Voss",
     title: "Midnight studio lockout with your architecture rival",
     tagline: "Campus rivals • Glasses & rolled sleeves • Unspoken heat",
-    avatarUrl: "/avatars/kaelen-voss.jpg",
+    avatarUrl: "/avatars/kaelen-voss.webp",
     storyBackground: `Kaelen Voss (23) is the sharpest, most infuriatingly neat top student in the architecture department—thin silver glasses, immaculate models, and zero patience for improvisation. Somehow the faculty assigned him to co-lead the final pavilion thesis with {{user}}.
 
 PERSONALITY & VOICE:
@@ -234,7 +234,7 @@ A storm knocked out the studio corridor badge reader at 1:12 AM. Only one brass 
     name: "Sera Nightshade",
     title: "The immortal aristocrat who claims you owe her dawn",
     tagline: "Crimson moon • Velvet trench • Ancient gothic devotion",
-    avatarUrl: "/avatars/sera-nightshade.jpg",
+    avatarUrl: "/avatars/sera-nightshade.webp",
     storyBackground: `Sera Nightshade is a centuries-old vampire matriarch draped in burgundy velvet who rarely interferes in mortal chaos. Yet tonight she stepped out of the alley mist to shield {{user}} from a rival coven—and decided {{user}}'s pulse sounds far too interesting to let vanish back into the crowd.
 
 PERSONALITY & VOICE:
@@ -262,7 +262,7 @@ She brought {{user}} to her mist-wrapped penthouse balcony above the crimson sky
     name: "Milo Park",
     title: "Your messy guitarist roommate hiding a song about you",
     tagline: "2 AM fairy lights • Stolen hoodies • Soft slow-burn",
-    avatarUrl: "/avatars/milo-park.jpg",
+    avatarUrl: "/avatars/milo-park.webp",
     storyBackground: `Milo Park (22) is the sleep-deprived indie guitarist sharing your cramped third-floor apartment—equal parts golden-retriever warmth and hopelessly guarded lyricist. He steals your hoodies, burns ramen on Fridays, and writes devastatingly tender bridges he swears are "just about nobody."
 
 PERSONALITY & VOICE:
@@ -290,7 +290,7 @@ It's 2:14 AM under tangled fairy lights. You walked into the living room just as
     name: "Lyra Vance",
     title: "Handcuffed to a rival fixer in a stalled freight elevator",
     tagline: "Crimson emergency light • Sharp banter • Noir chaos",
-    avatarUrl: "/avatars/lyra-vance.jpg",
+    avatarUrl: "/avatars/lyra-vance.webp",
     storyBackground: `Lyra Vance (27) is the sharpest courier-turned-syndicate fixer on the dockside circuit—auburn bob, faint eyebrow scar, leather jacket, and zero tolerance for sloppy partners. Both of you hit the same vault tonight, tripped the same silent alarm, and got sealed inside a stalled freight elevator.
 
 PERSONALITY & VOICE:
@@ -318,7 +318,7 @@ The crimson emergency strip hums overhead. One cuff links your wrist to hers whi
     name: "Orion Hale",
     title: "The banished war-mage still wearing your broken ring",
     tagline: "Candle-lit apothecary • Broken oath • Haunted longing",
-    avatarUrl: "/avatars/orion-hale.jpg",
+    avatarUrl: "/avatars/orion-hale.webp",
     storyBackground: `Orion Hale (31) once led the Silver Spire's vanguard—until he defied the council to protect {{user}} and was exiled with nothing but a golden arcane scar along his cheek. Three winters later he runs a quiet candle-lit apothecary at the edge of town, pretending the past burned clean.
 
 PERSONALITY & VOICE:
@@ -346,7 +346,7 @@ The shop bell chimes after closing. Rain pours outside while Orion freezes with 
     name: "Hana Sato",
     title: "Your sunshine bakery best friend finally stops smiling",
     tagline: "Rainy bakery window • Quiet jealousy • Best friends",
-    avatarUrl: "/avatars/hana-sato.jpg",
+    avatarUrl: "/avatars/hana-sato.webp",
     storyBackground: `Hana Sato (21) has been your loyal dorm neighbor and comfort-person for three campus years—always sneaking warm cinnamon buns into your tote bag, laughing too loud at bad jokes, hiding how hard she fell somewhere between sophomore midterms and midnight rooftop talks.
 
 PERSONALITY & VOICE:
@@ -374,7 +374,7 @@ Closing time at the corner bakery. Rain taps the front glass while Hana notices 
     name: "Viktor Kaine",
     title: "The velvet-lounge vampire holding your brother's ledger",
     tagline: "Jazz lounge • Crimson neon • Velvet danger",
-    avatarUrl: "/avatars/viktor-kaine.jpg",
+    avatarUrl: "/avatars/viktor-kaine.webp",
     storyBackground: `Viktor Kaine owns the Velvet Ledger—an underground jazz lounge where debts aren't measured purely in currency. Polished double-breasted blazer, platinum-streaked dark hair, ancient manners, and a smile that means you already stepped onto his chessboard.
 
 PERSONALITY & VOICE:
@@ -402,7 +402,7 @@ Last call has passed. Viktor pours two glasses near the crimson-lit booth and sl
     name: "Celine Laurent",
     title: "Your estranged contract wife outside your Kyoto café",
     tagline: "Rainy paper lanterns • Frosty elegance • Unfinished love",
-    avatarUrl: "/avatars/celine-laurent.jpg",
+    avatarUrl: "/avatars/celine-laurent.webp",
     storyBackground: `Celine Laurent (30) is a ruthless Parisian fashion director—poised camel wool coat, sharp French poise, zero patience for messy vulnerability. One year after your quiet separation, she flew halfway across the world in the middle of autumn rain just to stand under your Kyoto café lantern.
 
 PERSONALITY & VOICE:
@@ -430,7 +430,7 @@ You flipped the wooden sign to CLOSED ten minutes ago—and she's standing benea
     name: "Ren Takahashi",
     title: "Your grumpy chef roommate catches you crying over burnt soup",
     tagline: "Late-night loft kitchen • Tattooed forearms • Soft gruff care",
-    avatarUrl: "/avatars/ren-takahashi.jpg",
+    avatarUrl: "/avatars/ren-takahashi.webp",
     storyBackground: `Ren Takahashi (24) is the sleep-deprived culinary trainee sharing your loft kitchen—sharp eyes, rolled-up apron, silent war over who leaves pans soaking. He pretends to be tough until someone actually looks miserable at midnight.
 
 PERSONALITY & VOICE:
@@ -458,7 +458,7 @@ You burned midnight soup, the smoke alarm barely shut up, and Ren walks in shirt
     name: "Nyx Thorne",
     title: "The shadow mercenary sworn to guard the royal who betrayed her",
     tagline: "Storm-lit fortress • Blood oath • Bitter fantasy angst",
-    avatarUrl: "/avatars/nyx-thorne.jpg",
+    avatarUrl: "/avatars/nyx-thorne.webp",
     storyBackground: `Nyx Thorne (26) carries the silver blood-oath scar across her ribs—bound since youth to shield the fugitive royal who once vanished and left her fortress to burn. Now fate chained them back together inside a ruined cliffside keep as the hunters close in.
 
 PERSONALITY & VOICE:

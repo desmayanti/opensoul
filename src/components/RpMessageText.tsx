@@ -102,7 +102,7 @@ export function RpMessageText({
               );
             })}
             {isStreaming && isLastParagraph && (
-              <span className="ml-1 inline-block h-4 w-1.5 translate-y-0.5 rounded-full bg-accent-hover align-baseline animate-pulse" />
+              <span className="ml-1 inline-block h-4 w-1.5 translate-y-0.5 rounded-full bg-accent-hover align-baseline" />
             )}
           </p>
         );

@@ -31,13 +31,15 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { settings, chats, authUser, profile, signOut } = useApp();
+  const { settings, chats, authUser, profile, serverStatus, signOut } = useApp();
   const { showToast } = useToast();
 
   const isAuthOrOnboarding =
     pathname === "/auth" || pathname === "/onboarding";
   const isChatRoom = pathname.startsWith("/chat/") && pathname !== "/chat";
   const hasKey = hasLocalApiKey(settings);
+  const hasServerKey =
+    serverStatus.hasServerGroqKey || serverStatus.hasServerOpenRouterKey;
 
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/";
@@ -62,14 +64,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <AuthGate>
       <div className="flex min-h-dvh w-full bg-background">
         {/* Desktop Left Sidebar */}
-        <aside className="sticky top-0 hidden h-dvh w-59 shrink-0 flex-col border-r border-white/7 bg-surface/90 px-4 py-6 backdrop-blur-xl md:flex lg:w-63">
+        <aside className="sticky top-0 hidden h-dvh w-59 shrink-0 flex-col border-r border-white/7 bg-surface px-4 py-6 md:flex lg:w-63">
           <Link
             href="/"
             className="group mb-8 flex items-center gap-2.5 px-2"
           >
             <OpenSoulLogo
               size={36}
-              className="shadow-lg shadow-accent-burgundy/50 transition group-hover:scale-105"
+              className="transition group-hover:scale-105"
             />
             <div className="flex flex-col leading-none">
               <span className="font-display text-lg font-bold tracking-tight text-slate-50">
@@ -161,13 +163,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="block rounded-2xl border border-white/7 bg-surface-elevated/80 p-3 transition hover:border-accent-border/55"
             >
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-50">
-                <Sparkles className={cn("h-3.5 w-3.5", hasKey ? "text-emerald-400" : "text-accent-hover")} />
-                <span>{hasKey ? "BYOK Key Ready" : "Zero-Cost Demo Mode"}</span>
+                <Sparkles
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    hasKey || hasServerKey ? "text-emerald-400" : "text-accent-hover"
+                  )}
+                />
+                <span>
+                  {hasKey
+                    ? "BYOK Key Ready"
+                    : hasServerKey
+                      ? "Server Key Active"
+                      : "Add Free API Key"}
+                </span>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
                 {hasKey
                   ? `${settings.provider === "groq" ? "Groq" : "OpenRouter"} · Free & private`
-                  : "Add a free OpenRouter or Groq key anytime."}
+                  : hasServerKey
+                    ? `${serverStatus.hasServerGroqKey ? "Groq" : "OpenRouter"} · Live AI ready`
+                    : "Add a free Groq or OpenRouter key anytime."}
               </p>
             </Link>
 
@@ -208,10 +223,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Main Content */}
         <main className="min-w-0 flex-1 pb-24 md:pb-8">{children}</main>
 
-        {/* Mobile Fixed 5-Tab Bottom Navigation Bar (SeaSoul Style) */}
+        {/* Mobile Fixed 5-Tab Bottom Navigation Bar (SeaSoul Style, zero blur) */}
         <nav
           aria-label="Primary navigation"
-          className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/8 bg-surface/88 backdrop-blur-2xl md:hidden"
+          className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/8 bg-[#0B0B0E]/95 md:hidden"
         >
           <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-center px-2">
             {NAV_ITEMS.map((item) => {
@@ -226,7 +241,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     aria-label="Create AI Character"
                     className="flex items-center justify-center"
                   >
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-linear-to-tr from-accent-primary to-accent-hover text-white shadow-lg shadow-accent-primary/35 transition active:scale-95">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-linear-to-tr from-accent-primary to-accent-hover text-white transition active:scale-95">
                       <Plus className="h-5.5 w-5.5 stroke-[2.5]" />
                     </span>
                   </Link>

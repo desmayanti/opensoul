@@ -500,8 +500,15 @@ export interface OnboardingPayload {
   avatarUrl: string;
 }
 
+export interface ServerKeyStatus {
+  hasServerGroqKey: boolean;
+  hasServerOpenRouterKey: boolean;
+  loaded: boolean;
+}
+
 interface AppContextValue {
   isHydrated: boolean;
+  serverStatus: ServerKeyStatus;
   authMode: AuthProviderMode;
   authUser: AuthAccount | null;
   isAuthenticated: boolean;
@@ -592,8 +599,35 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<OpenSoulState>(INITIAL_STATE);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [serverStatus, setServerStatus] = useState<ServerKeyStatus>({
+    hasServerGroqKey: false,
+    hasServerOpenRouterKey: false,
+    loaded: false,
+  });
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushSaveRef = useRef(false);
+
+  // Check read-only server key capability flags once (never exposes secrets)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/status", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setServerStatus({
+          hasServerGroqKey: Boolean(data.hasServerGroqKey),
+          hasServerOpenRouterKey: Boolean(data.hasServerOpenRouterKey),
+          loaded: true,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setServerStatus((prev) => ({ ...prev, loaded: true }));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const authMode: AuthProviderMode = isSupabaseConfigured ? "supabase" : "local";
 
@@ -1952,6 +1986,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AppContextValue>(
     () => ({
       isHydrated,
+      serverStatus,
       authMode,
       authUser: state.authUser,
       isAuthenticated,
@@ -1995,6 +2030,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       isHydrated,
+      serverStatus,
       authMode,
       isAuthenticated,
       needsOnboarding,

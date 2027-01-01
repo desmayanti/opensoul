@@ -83,7 +83,7 @@ function OnboardingInner() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 512, 0.85);
+      const compressed = await compressImageFile(file, 256, 0.7);
       setAvatarUrl(compressed);
       showToast("Profile photo uploaded", "success");
     } catch {
@@ -153,7 +153,7 @@ function OnboardingInner() {
 
       <form
         onSubmit={handleSubmit}
-        className="relative w-full max-w-xl space-y-6 rounded-3xl border border-accent-border/50 bg-surface/94 p-6 shadow-2xl shadow-black/75 backdrop-blur-2xl sm:p-8"
+        className="relative w-full max-w-xl space-y-6 rounded-3xl border border-accent-border/50 bg-surface p-6 sm:p-8"
       >
         {/* Header */}
         <div className="flex items-center gap-3.5">

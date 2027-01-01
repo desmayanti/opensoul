@@ -1,7 +1,6 @@
 import { NextRequest } from "next/server";
 import type { AIProvider, Character, UserPersona, VibeMode } from "@/types";
 import { buildRoleplaySystemPrompt, getVibeMaxTokens } from "@/lib/promptBuilder";
-import { generateDemoRoleplayReply } from "@/lib/demoEngine";
 import {
   AI_HEADER_KEY,
   AI_HEADER_MODEL,
@@ -59,14 +58,16 @@ function buildAttempts(
   const pushUnique = (attempt: UpstreamAttempt) => {
     if (!attempt.apiKey) return;
     const exists = attempts.some(
-      (a) => a.provider === attempt.provider && a.model === attempt.model && a.apiKey === attempt.apiKey
+      (a) =>
+        a.provider === attempt.provider &&
+        a.model === attempt.model &&
+        a.apiKey === attempt.apiKey
     );
     if (!exists) attempts.push(attempt);
   };
 
   if (requestedProvider === "groq") {
     const groqKey = byokKey || serverGroq;
-    // Always respect the exact model selected by the user (including slugs with `/`)
     const groqModel = normalizedModel || DEFAULT_GROQ_MODEL;
     pushUnique({
       provider: "groq",
@@ -86,22 +87,26 @@ function buildAttempts(
       }
     }
   } else {
+    // If user brought their own OpenRouter key or server has OpenRouter, try it first
     const orKey = byokKey || serverOpenRouter;
-    const primaryModel = normalizedModel || OPENROUTER_FREE_FALLBACKS[0];
-    pushUnique({
-      provider: "openrouter",
-      model: primaryModel,
-      apiKey: orKey,
-      url: "https://openrouter.ai/api/v1/chat/completions",
-    });
-    for (const fallbackModel of OPENROUTER_FREE_FALLBACKS) {
+    if (orKey) {
+      const primaryModel = normalizedModel || OPENROUTER_FREE_FALLBACKS[0];
       pushUnique({
         provider: "openrouter",
-        model: fallbackModel,
+        model: primaryModel,
         apiKey: orKey,
         url: "https://openrouter.ai/api/v1/chat/completions",
       });
+      for (const fallbackModel of OPENROUTER_FREE_FALLBACKS) {
+        pushUnique({
+          provider: "openrouter",
+          model: fallbackModel,
+          apiKey: orKey,
+          url: "https://openrouter.ai/api/v1/chat/completions",
+        });
+      }
     }
+    // Seamless auto-fallback to server-side GROQ_API_KEY (using recommended Groq default)
     if (serverGroq) {
       pushUnique({
         provider: "groq",
@@ -115,66 +120,9 @@ function buildAttempts(
   return attempts;
 }
 
-function createDemoStreamResponse(text: string): Response {
-  const encoder = new TextEncoder();
-  const chunks = text.match(/.{1,14}(\s|$)|\S+/g) ?? [text];
-  let cancelled = false;
-
-  const stream = new ReadableStream({
-    async start(controller) {
-      try {
-        for (const chunk of chunks) {
-          if (cancelled) return;
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ delta: chunk })}\n\n`)
-          );
-          await new Promise((r) => setTimeout(r, 22));
-        }
-        if (cancelled) return;
-        controller.enqueue(
-          encoder.encode(
-            `data: ${JSON.stringify({
-              done: true,
-              mode: "demo",
-              provider: "demo",
-              model: "opensoul-offline-demo",
-            })}\n\n`
-          )
-        );
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-      } catch {
-        // Stream cancelled by client
-      } finally {
-        if (!cancelled) {
-          try {
-            controller.close();
-          } catch {
-            // ignore already closed
-          }
-        }
-      }
-    },
-    cancel() {
-      cancelled = true;
-    },
-  });
-
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-OpenSoul-Mode": "demo",
-      "X-OpenSoul-Provider": "demo",
-      "X-OpenSoul-Model": "opensoul-offline-demo",
-    },
-  });
-}
-
 function pipeOpenAiSseStream(
   upstreamBody: ReadableStream<Uint8Array>,
-  meta: { provider: AIProvider; model: string }
+  meta: { provider: AIProvider; model: string; usingServerKey: boolean }
 ): Response {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -197,9 +145,7 @@ function pipeOpenAiSseStream(
             const line = rawLine.trim();
             if (!line || !line.startsWith("data:")) continue;
             const payload = line.slice(5).trim();
-            if (payload === "[DONE]") {
-              continue;
-            }
+            if (payload === "[DONE]") continue;
             try {
               const json = JSON.parse(payload);
               const rawDelta = json?.choices?.[0]?.delta?.content;
@@ -253,6 +199,7 @@ function pipeOpenAiSseStream(
               mode: "live",
               provider: meta.provider,
               model: meta.model,
+              source: meta.usingServerKey ? "server" : "byok",
             })}\n\n`
           )
         );
@@ -282,8 +229,22 @@ function pipeOpenAiSseStream(
       "X-OpenSoul-Mode": "live",
       "X-OpenSoul-Provider": meta.provider,
       "X-OpenSoul-Model": meta.model,
+      "X-OpenSoul-Key-Source": meta.usingServerKey ? "server" : "byok",
     },
   });
+}
+
+function extractProviderError(rawText: string, fallbackStatus: number): string {
+  try {
+    const parsed = JSON.parse(rawText);
+    return (
+      parsed?.error?.message ||
+      parsed?.message ||
+      `Provider returned HTTP ${fallbackStatus}`
+    );
+  } catch {
+    return `Provider returned HTTP ${fallbackStatus}`;
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -303,11 +264,10 @@ export async function POST(req: NextRequest) {
     const parsedTemp = Number(body.temperature);
     const temperature = Math.max(
       0.1,
-      Math.min(1.5, Number.isFinite(parsedTemp) ? parsedTemp : 0.7)
+      Math.min(1.5, Number.isFinite(parsedTemp) ? parsedTemp : 0.88)
     );
     const continueMode = Boolean(body.continueMode);
 
-    // Clean history while guaranteeing the latest user message is never dropped or buried
     const allCleanMessages = (body.messages ?? [])
       .filter((m) => (m.role === "user" || m.role === "assistant") && m.content?.trim())
       .map((m) => ({
@@ -342,7 +302,8 @@ export async function POST(req: NextRequest) {
           : undefined,
     });
 
-    const userName = body.persona?.name?.trim() || "the user";
+    const userName = body.persona?.name?.trim() || "you";
+    const charShortName = body.character.name.split("|")[0]?.trim() || body.character.name;
     const apiMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
       { role: "system", content: systemPrompt },
       ...sanitizedHistory,
@@ -351,12 +312,12 @@ export async function POST(req: NextRequest) {
     if (continueMode) {
       apiMessages.push({
         role: "user",
-        content: `(Continue briefly from your last beat as ${body.character.name} with *action* + "dialogue". Do not speak or act for ${userName}. Obey the word limit.)`,
+        content: `(Continue smoothly from your last beat as ${charShortName} in one flowing paragraph weaving *action* and "dialogue". Do not speak or act for ${userName}.)`,
       });
     } else if (sanitizedHistory.length === 0) {
       apiMessages.push({
         role: "user",
-        content: `(Begin the scene in character with crisp *action* + "dialogue".)`,
+        content: `(Begin the scene in character with one flowing paragraph weaving *action* and "dialogue".)`,
       });
     }
 
@@ -369,19 +330,19 @@ export async function POST(req: NextRequest) {
     const attempts = buildAttempts(requestedProvider, requestedModel, byokKey);
 
     if (attempts.length === 0) {
-      const lastUserMsg = latestUserMsgObj?.content ?? "";
-      const demoReply = generateDemoRoleplayReply({
-        characterName: body.character.name,
-        characterTitle: body.character.title,
-        tags: body.character.tags ?? [],
-        userName: body.persona?.name?.trim() || "you",
-        lastUserMessage: lastUserMsg,
-        vibeMode,
-        continueMode,
-        joinedNames: (body.joinedCharacters ?? []).map((c) => c.name),
-        turnIndex: sanitizedHistory.length,
-      });
-      return createDemoStreamResponse(demoReply);
+      return new Response(
+        JSON.stringify({
+          code: "NO_API_KEY",
+          error: "No API key configured yet. Add a free Groq or OpenRouter key in Settings to start live roleplay.",
+        }),
+        {
+          status: 503,
+          headers: {
+            "Content-Type": "application/json",
+            "X-OpenSoul-Mode": "no-key",
+          },
+        }
+      );
     }
 
     let lastErrorStatus = 502;
@@ -402,45 +363,53 @@ export async function POST(req: NextRequest) {
       const useGroqReasoning = isGroqReasoningModel(attempt.provider, attempt.model);
       const maxTokens = getVibeMaxTokens(vibeMode, useGroqReasoning);
 
-      const makePayload = (includeReasoningEffort: boolean) => ({
+      const makePayload = (opts: {
+        includeReasoningEffort: boolean;
+        includePenalties: boolean;
+      }) => ({
         model: attempt.model,
         messages: apiMessages,
         temperature,
+        top_p: 0.92,
         max_tokens: maxTokens,
-        top_p: 0.9,
-        frequency_penalty: 0.18,
-        presence_penalty: 0.15,
         stream: true,
-        ...(includeReasoningEffort ? { reasoning_effort: "low" as const } : {}),
+        ...(opts.includePenalties
+          ? { frequency_penalty: 0.35, presence_penalty: 0.25 }
+          : {}),
+        ...(opts.includeReasoningEffort ? { reasoning_effort: "low" as const } : {}),
       });
+
+      let includeReasoningEffort = useGroqReasoning;
+      let includePenalties = true;
 
       try {
         let upstream = await fetch(attempt.url, {
           method: "POST",
           headers,
-          body: JSON.stringify(makePayload(useGroqReasoning)),
+          body: JSON.stringify(makePayload({ includeReasoningEffort, includePenalties })),
           signal: req.signal,
         });
 
-        // Graceful retry if a specific model variant rejects reasoning_effort
-        if (!upstream.ok && useGroqReasoning && upstream.status === 400) {
+        // Gracefully strip unsupported optional params (reasoning_effort / penalties) and retry once
+        if (!upstream.ok && upstream.status === 400) {
           const probeText = await upstream.text().catch(() => "");
-          if (/reasoning_effort/i.test(probeText)) {
+          const rejectsReasoning =
+            includeReasoningEffort && /reasoning_effort/i.test(probeText);
+          const rejectsPenalties =
+            includePenalties && /(frequency_penalty|presence_penalty)/i.test(probeText);
+
+          if (rejectsReasoning || rejectsPenalties) {
+            if (rejectsReasoning) includeReasoningEffort = false;
+            if (rejectsPenalties) includePenalties = false;
             upstream = await fetch(attempt.url, {
               method: "POST",
               headers,
-              body: JSON.stringify(makePayload(false)),
+              body: JSON.stringify(makePayload({ includeReasoningEffort, includePenalties })),
               signal: req.signal,
             });
           } else {
             lastErrorStatus = upstream.status || 400;
-            try {
-              const parsed = JSON.parse(probeText);
-              lastErrorMessage =
-                parsed?.error?.message || parsed?.message || `Provider returned HTTP ${lastErrorStatus}`;
-            } catch {
-              lastErrorMessage = `Provider returned HTTP ${lastErrorStatus}`;
-            }
+            lastErrorMessage = extractProviderError(probeText, lastErrorStatus);
             continue;
           }
         }
@@ -448,23 +417,18 @@ export async function POST(req: NextRequest) {
         if (!upstream.ok || !upstream.body) {
           lastErrorStatus = upstream.status || 502;
           const errText = await upstream.text().catch(() => "");
-          try {
-            const parsed = JSON.parse(errText);
-            lastErrorMessage =
-              parsed?.error?.message || parsed?.message || `Provider returned HTTP ${lastErrorStatus}`;
-          } catch {
-            lastErrorMessage = `Provider returned HTTP ${lastErrorStatus}`;
-          }
-          // Stop retrying if the user provided an explicitly invalid key (401) with no fallback provider
+          lastErrorMessage = extractProviderError(errText, lastErrorStatus);
           if (upstream.status === 401 && attempt.apiKey === byokKey && attempts.length === 1) {
             break;
           }
           continue;
         }
 
+        const usingServerKey = !byokKey || attempt.apiKey !== byokKey;
         return pipeOpenAiSseStream(upstream.body, {
           provider: attempt.provider,
           model: attempt.model,
+          usingServerKey,
         });
       } catch (fetchErr) {
         if (req.signal.aborted) {
@@ -478,7 +442,7 @@ export async function POST(req: NextRequest) {
     return new Response(
       JSON.stringify({
         error: lastErrorMessage,
-        hint: "Check your free API key or switch model in Settings / Quick Drawer.",
+        hint: "Check your API key or switch model in Settings / Scene Drawer.",
       }),
       {
         status: lastErrorStatus === 401 ? 401 : 502,

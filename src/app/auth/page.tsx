@@ -262,9 +262,9 @@ function AuthPageInner() {
         </div>
 
         {/* Auth Card */}
-        <div className="rounded-3xl border border-accent-border/45 bg-surface/92 p-6 shadow-2xl shadow-black/70 backdrop-blur-2xl sm:p-7">
+        <div className="rounded-3xl border border-accent-border/45 bg-surface p-6 sm:p-7">
           <div className="mb-6 flex flex-col items-center text-center">
-            <OpenSoulLogo size={56} className="mb-3.5 shadow-xl shadow-accent-burgundy/60" />
+            <OpenSoulLogo size={56} className="mb-3.5" />
             <h1 className="font-display text-2xl font-bold tracking-tight text-slate-50">
               Enter Open<span className="text-accent-hover">Soul</span>
             </h1>
@@ -469,14 +469,14 @@ function AuthPageInner() {
       {/* Local Mode Simulated Google Sign-In Dialog */}
       {googleModalOpen && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-60 flex items-center justify-center bg-black/80 p-4"
           onClick={() => setGoogleModalOpen(false)}
         >
           <form
             onSubmit={handleSimulatedGoogleSubmit}
             noValidate
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm space-y-4 rounded-3xl border border-accent-border/55 bg-surface p-6 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:pb-6"
+            className="w-full max-w-sm space-y-4 rounded-3xl border border-accent-border/55 bg-surface p-6 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">

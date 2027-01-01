@@ -39,6 +39,7 @@ export default function SettingsPage() {
     authMode,
     authUser,
     profile,
+    serverStatus,
     changePassword,
     signOut,
     updateSettings,
@@ -107,6 +108,8 @@ export default function SettingsPage() {
   };
 
   const hasKey = hasLocalApiKey(settings);
+  const hasServerKey =
+    serverStatus.hasServerGroqKey || serverStatus.hasServerOpenRouterKey;
 
   const handleProviderChange = (provider: AIProvider) => {
     const firstModel = MODEL_OPTIONS.find((m) => m.provider === provider);
@@ -174,19 +177,45 @@ export default function SettingsPage() {
         </p>
       </header>
 
-      {/* Demo Fallback Notice */}
-      {!hasKey && (
-        <div className="rounded-3xl border border-accent/30 bg-linear-to-br from-accent-burgundy/35 to-surface p-4 sm:p-5">
+      {/* Server Key Active / Missing Key Notice */}
+      {!hasKey && hasServerKey && (
+        <div className="rounded-3xl border border-emerald-500/30 bg-surface p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+              <CheckCircle2 className="h-4.5 w-4.5" />
+            </span>
+            <div className="space-y-1 text-sm">
+              <h2 className="font-display font-bold text-white">
+                Server Key Active · Live AI Ready
+              </h2>
+              <p className="text-xs leading-relaxed text-zinc-300">
+                A server-side{" "}
+                <strong className="text-emerald-300">
+                  {serverStatus.hasServerGroqKey && serverStatus.hasServerOpenRouterKey
+                    ? "Groq & OpenRouter"
+                    : serverStatus.hasServerGroqKey
+                      ? "Groq"
+                      : "OpenRouter"}
+                </strong>{" "}
+                key is active on this deployment — you can chat live without pasting a key on every device. Optional BYOK keys entered below override the server key.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!hasKey && !hasServerKey && serverStatus.loaded && (
+        <div className="rounded-3xl border border-accent/35 bg-surface p-4 sm:p-5">
           <div className="flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-accent/20 text-[#E2B8B8]">
               <Sparkles className="h-4.5 w-4.5" />
             </span>
-            <div className="space-y-1.5 text-sm">
+            <div className="space-y-1 text-sm">
               <h2 className="font-display font-bold text-white">
-                Offline / Demo Mode Active
+                Add a Free API Key to Chat Live
               </h2>
               <p className="text-xs leading-relaxed text-zinc-300">
-                No browser API key is added yet. OpenSoul still plays smoothly using built-in contextual demo replies (or server <code className="text-[#EFE0E0]">.env.local</code> keys if deployed by a host). Add a 100% free key below for full live Llama 3.3 / DeepSeek V3 / Mistral roleplay!
+                No browser or server API key is configured yet. Paste a 100% free Groq or OpenRouter key below to unlock live expressive roleplay.
               </p>
             </div>
           </div>
@@ -229,7 +258,7 @@ export default function SettingsPage() {
                 <p className="mt-1 text-[11px] text-zinc-400">
                   {prov === "openrouter"
                     ? "Llama 3.3 70B, DeepSeek V3, Mistral Small free tiers"
-                    : "Qwen 3.8 27B & GPT-OSS 120B / 20B ultra-fast free tier"}
+                    : "GPT-OSS 120B (recommended), Qwen 3.8 27B, GPT-OSS 20B"}
                 </p>
               </button>
             );
@@ -286,7 +315,7 @@ export default function SettingsPage() {
             onChange={(e) => updateSettings({ model: e.target.value })}
             placeholder={
               settings.provider === "groq"
-                ? "qwen/qwen3.8-27b"
+                ? "openai/gpt-oss-120b"
                 : "meta-llama/llama-3.3-70b-instruct:free"
             }
             className="w-full rounded-xl border border-white/10 bg-surface px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-accent/60"

@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,9 +18,13 @@ import { useToast } from "@/context/ToastContext";
 import { Avatar } from "@/components/Avatar";
 import { OpenSoulLogo } from "@/components/OpenSoulLogo";
 import { CharacterCard } from "@/components/CharacterCard";
-import { CharacterPreviewModal } from "@/components/CharacterPreviewModal";
 import { SkeletonGrid } from "@/components/SkeletonGrid";
 import { cn, formatCount } from "@/lib/utils";
+
+const CharacterPreviewModal = dynamic(
+  () => import("@/components/CharacterPreviewModal").then((m) => m.CharacterPreviewModal),
+  { ssr: false }
+);
 
 const FEED_TABS: Array<{ id: FeedTab; label: string }> = [
   { id: "for-you", label: "For You" },
@@ -94,7 +99,7 @@ export default function HomePage() {
   return (
     <div className="mx-auto w-full max-w-360 px-3.5 pb-6 pt-3 sm:px-6 sm:pt-5">
       {/* Top Bar: Mobile Wordmark + Search Bar + Filter Icon */}
-      <header className="sticky top-0 z-30 -mx-3.5 mb-4 border-b border-white/5 bg-background/82 px-3.5 pb-3 pt-2 backdrop-blur-xl sm:-mx-6 sm:px-6 md:static md:mx-0 md:border-none md:bg-transparent md:p-0 md:backdrop-blur-none">
+      <header className="sticky top-0 z-30 -mx-3.5 mb-4 border-b border-white/5 bg-[#0B0B0E]/95 px-3.5 pb-3 pt-2 sm:-mx-6 sm:px-6 md:static md:mx-0 md:border-none md:bg-transparent md:p-0">
         <div className="flex items-center gap-2.5">
           {/* Mobile Brand Mark */}
           <Link
@@ -102,7 +107,7 @@ export default function HomePage() {
             className="shrink-0 md:hidden"
             aria-label="OpenSoul Home"
           >
-            <OpenSoulLogo size={40} className="shadow-lg shadow-accent-burgundy/50" />
+            <OpenSoulLogo size={40} />
           </Link>
 
           {/* Search trigger bar */}
@@ -207,26 +212,26 @@ export default function HomePage() {
 
       {/* Featured Spotlight Hero (Anya Natio) */}
       {isHydrated && featuredSpotlight && activeTab === "for-you" && !selectedTag && (
-        <section className="relative mb-5 overflow-hidden rounded-3xl border border-white/9 bg-surface shadow-2xl">
+        <section className="relative mb-5 overflow-hidden rounded-3xl border border-white/9 bg-surface">
           <div className="absolute inset-0">
             <Avatar
               src={featuredSpotlight.avatarUrl}
               alt={featuredSpotlight.name}
               className="h-full w-full"
-              imgClassName="object-cover object-[center_20%] opacity-60 blur-[2px] scale-105"
+              imgClassName="object-cover object-[center_20%] opacity-50 md:blur-[2px] md:scale-105"
             />
             <div className="absolute inset-0 bg-linear-to-r from-background via-background/88 to-transparent" />
-            <div className="absolute inset-0 bg-linear-to-t from-background/95 via-transparent to-black/25" />
+            <div className="absolute inset-0 bg-linear-to-t from-background/95 via-transparent to-black/35" />
           </div>
 
           <div className="relative flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-7">
             <div className="max-w-xl space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#EFE0E0] backdrop-blur-md">
+                <span className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent-burgundy/80 px-2.5 py-0.5 text-[11px] font-semibold text-[#EFE0E0]">
                   <Sparkles className="h-3 w-3" />
                   Featured Spotlight
                 </span>
-                <span className="rounded-full border border-white/10 bg-black/45 px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 backdrop-blur-md">
+                <span className="rounded-full border border-white/10 bg-black/70 px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">
                   {formatCount(featuredSpotlight.chatCount)} chats
                 </span>
               </div>
@@ -242,7 +247,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => handleQuickSpotlightChat(featuredSpotlight)}
-                  className="inline-flex items-center gap-2 rounded-full bg-linear-to-r from-accent-primary to-accent px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent-primary/30 transition hover:brightness-110 active:scale-[0.98]"
+                  className="inline-flex items-center gap-2 rounded-full bg-linear-to-r from-accent-primary to-accent px-5 py-2.5 text-sm font-semibold text-white transition hover:brightness-110 active:scale-[0.98]"
                 >
                   <MessageCircle className="h-4 w-4" />
                   Start Scene
@@ -250,7 +255,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setPreviewCharacter(featuredSpotlight)}
-                  className="rounded-full border border-white/15 bg-white/6 px-4 py-2.5 text-sm font-medium text-zinc-100 backdrop-blur-md transition hover:bg-white/12"
+                  className="rounded-full border border-white/15 bg-surface-elevated px-4 py-2.5 text-sm font-medium text-zinc-100 transition hover:bg-white/12"
                 >
                   Read Intro
                 </button>
@@ -260,7 +265,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setPreviewCharacter(featuredSpotlight)}
-              className="hidden h-44 w-32 shrink-0 overflow-hidden rounded-2xl border border-white/15 shadow-2xl transition hover:scale-[1.03] sm:block lg:h-48 lg:w-36"
+              className="hidden h-44 w-32 shrink-0 overflow-hidden rounded-2xl border border-white/15 transition hover:scale-[1.03] sm:block lg:h-48 lg:w-36"
             >
               <Avatar
                 src={featuredSpotlight.avatarUrl}

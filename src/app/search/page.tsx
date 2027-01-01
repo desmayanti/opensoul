@@ -1,13 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { Clock, Search, Trash2, TrendingUp, X } from "lucide-react";
 import type { Character } from "@/types";
 import { RECOMMENDED_TAGS } from "@/data/seed";
 import { useApp } from "@/context/AppContext";
 import { CharacterCard } from "@/components/CharacterCard";
-import { CharacterPreviewModal } from "@/components/CharacterPreviewModal";
 import { cn } from "@/lib/utils";
+
+const CharacterPreviewModal = dynamic(
+  () => import("@/components/CharacterPreviewModal").then((m) => m.CharacterPreviewModal),
+  { ssr: false }
+);
 
 export default function SearchPage() {
   const {

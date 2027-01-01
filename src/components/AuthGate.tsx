@@ -24,13 +24,7 @@ export function AuthSplashScreen({
       />
 
       <div className="relative flex flex-col items-center gap-5">
-        <div className="relative">
-          <div className="pointer-events-none absolute -inset-3 rounded-full bg-accent-primary/20 blur-xl animate-pulse" />
-          <OpenSoulLogo
-            size={64}
-            className="relative shadow-2xl shadow-accent-burgundy/60"
-          />
-        </div>
+        <OpenSoulLogo size={64} className="relative" />
 
         <div className="space-y-1.5">
           <p className="font-display text-2xl font-bold tracking-tight text-slate-50">

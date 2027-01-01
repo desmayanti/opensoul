@@ -57,7 +57,7 @@ export function PersonaModal({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 512, 0.85);
+      const compressed = await compressImageFile(file, 256, 0.7);
       setAvatarUrl(compressed);
       showToast("Persona avatar loaded", "success");
     } catch {
@@ -84,13 +84,13 @@ export function PersonaModal({
 
   return (
     <div
-      className="fixed inset-0 z-60 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-60 flex items-end justify-center bg-black/75 p-0 sm:items-center sm:p-4"
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-t-3xl border border-white/10 bg-surface p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:pb-5"
+        className="w-full max-w-md rounded-t-3xl border border-white/10 bg-surface p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-3xl sm:pb-5"
       >
         <div className="mb-4 flex items-center justify-between">
           <h3 className="font-display text-lg font-bold text-white">

@@ -90,7 +90,7 @@ export function CharacterPreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-60 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-60 flex items-end justify-center bg-black/75 p-0 sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
@@ -98,7 +98,7 @@ export function CharacterPreviewModal({
         aria-modal="true"
         aria-label={character.name}
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-white/10 bg-surface shadow-2xl sm:rounded-3xl"
+        className="relative flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-white/10 bg-surface sm:rounded-3xl"
       >
         {/* Hero Header */}
         <div className="relative h-60 shrink-0 overflow-hidden sm:h-68">
@@ -115,7 +115,7 @@ export function CharacterPreviewModal({
             type="button"
             onClick={onClose}
             aria-label="Close preview"
-            className="absolute right-3.5 top-3.5 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white backdrop-blur-md transition hover:bg-black/80"
+            className="absolute right-3.5 top-3.5 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/70 text-white transition hover:bg-black/90"
           >
             <X className="h-4.5 w-4.5" />
           </button>
@@ -123,18 +123,18 @@ export function CharacterPreviewModal({
           <div className="absolute inset-x-5 bottom-4">
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {character.isFeatured && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-accent-hover/35 bg-accent/25 px-2.5 py-0.5 text-[11px] font-semibold text-[#EFE0E0] backdrop-blur-md">
+                <span className="inline-flex items-center gap-1 rounded-full border border-accent-hover/40 bg-accent-burgundy/85 px-2.5 py-0.5 text-[11px] font-semibold text-[#EFE0E0]">
                   <Sparkles className="h-3 w-3" />
                   Featured
                 </span>
               )}
               {character.visibility !== "public" && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 backdrop-blur-md capitalize">
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/75 px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 capitalize">
                   <Lock className="h-3 w-3 text-[#E2B8B8]" />
                   {character.visibility}
                 </span>
               )}
-              <span className="rounded-full border border-white/10 bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-100 backdrop-blur-md">
+              <span className="rounded-full border border-white/10 bg-black/70 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-100">
                 {formatCount(character.chatCount)} chats
               </span>
             </div>
@@ -211,11 +211,11 @@ export function CharacterPreviewModal({
         </div>
 
         {/* Sticky Actions */}
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-white/8 bg-surface/95 px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur-xl sm:pb-4">
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-white/8 bg-[#0B0B0E]/95 px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">
           <button
             type="button"
             onClick={handleStartFresh}
-            className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-accent-primary to-accent px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-accent-primary/25 transition hover:from-accent hover:to-accent-hover active:scale-[0.98]"
+            className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-linear-to-r from-accent-primary to-accent px-5 py-3 text-sm font-semibold text-white transition hover:from-accent hover:to-accent-hover active:scale-[0.98]"
           >
             <MessageSquarePlus className="h-4.5 w-4.5" />
             <span>Start New Storyline</span>

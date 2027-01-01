@@ -73,12 +73,12 @@ export function QuickSettingsDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-60 flex justify-end bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-60 flex justify-end bg-black/70"
       onClick={onClose}
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-sm flex-col border-l border-white/10 bg-surface/95 shadow-2xl backdrop-blur-2xl"
+        className="flex h-full w-full max-w-sm flex-col border-l border-white/10 bg-[#0B0B0E]/95"
       >
         <div className="flex items-center justify-between border-b border-white/8 px-5 py-4">
           <div className="flex items-center gap-2">
@@ -124,7 +124,7 @@ export function QuickSettingsDrawer({
                     lastModeLabel === "live" ? "text-emerald-400" : "text-accent-hover"
                   )}
                 />
-                {lastModeLabel === "live" ? "Live AI Active" : "Ready · Free / Demo"}
+                {lastModeLabel === "live" ? "Live AI Active" : "API Key Required"}
               </span>
               <Link
                 href="/settings"
@@ -250,7 +250,7 @@ export function QuickSettingsDrawer({
             />
             <div className="flex justify-between text-[10px] text-zinc-500">
               <span>Grounded</span>
-              <span>Sharp (0.70)</span>
+              <span>Balanced (0.88)</span>
               <span>Wild</span>
             </div>
           </div>

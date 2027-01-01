@@ -14,36 +14,36 @@ export interface VibeConfig {
 export const VIBE_CONFIGS: Record<VibeMode, VibeConfig> = {
   short: {
     id: "short",
-    label: "Chai Short",
-    shortLabel: "Short",
-    wordRange: "25–55 words",
-    summary: "1 short *action* + 1–2 punchy lines of \"dialogue\"",
-    maxTokens: 130,
-    reasoningMaxTokens: 384,
+    label: "Punchy",
+    shortLabel: "Punchy",
+    wordRange: "35–60 words",
+    summary: "1 tight, lively paragraph — quick banter + natural action",
+    maxTokens: 160,
+    reasoningMaxTokens: 480,
     guidance:
-      "STRICTLY 25–55 words total. Write 1 brief *action* + 1–2 punchy lines of \"dialogue\". Never exceed 55 words. Stop immediately once the line lands.",
+      "Write 1 tight, flowing paragraph (35–60 words, 2–4 complete sentences). Keep it snappy and lively, weaving action and spoken dialogue together seamlessly. Never use choppy 1–2 word fragments.",
   },
   immersive: {
     id: "immersive",
-    label: "SeaSoul Immersive",
-    shortLabel: "Immersive",
-    wordRange: "60–110 words",
-    summary: "Max 2 brief paragraphs; concise reaction + natural dialogue",
-    maxTokens: 210,
-    reasoningMaxTokens: 512,
+    label: "Natural",
+    shortLabel: "Natural",
+    wordRange: "50–90 words",
+    summary: "1 cohesive flowing paragraph — expressive RP & banter",
+    maxTokens: 240,
+    reasoningMaxTokens: 640,
     guidance:
-      "STRICTLY 60–110 words total. Maximum 2 brief paragraphs combining a concise physical *action* reaction and natural spoken \"dialogue\". Never exceed 110 words.",
+      "Write 1 cohesive, flowing paragraph (50–90 words, 3–5 smooth sentences max). Weave *actions, expressions, and tone* right into \"spoken dialogue\" so it reads effortlessly like lively chat RP.",
   },
   detailed: {
     id: "detailed",
-    label: "Detailed",
-    shortLabel: "Detailed",
-    wordRange: "130–200 words",
-    summary: "Max 3 concise paragraphs; grounded & snappy",
-    maxTokens: 320,
-    reasoningMaxTokens: 720,
+    label: "Expressive",
+    shortLabel: "Expressive",
+    wordRange: "90–145 words",
+    summary: "1–2 rich flowing paragraphs — vivid emotion & chemistry",
+    maxTokens: 360,
+    reasoningMaxTokens: 820,
     guidance:
-      "STRICTLY 130–200 words max. Maximum 3 concise paragraphs grounded in concrete action and clear spoken \"dialogue\". Never exceed 200 words.",
+      "Write 1–2 smooth, cohesive paragraphs (90–145 words total). Build chemistry with natural micro-reactions, vivid tone, and expressive banter without dumping backstory or drifting into purple prose.",
   },
 };
 
@@ -63,9 +63,17 @@ export function replaceTemplateTokens(text: string, charName: string, userName: 
 }
 
 /**
- * Builds the hidden roleplay system prompt engineered for snappy, crystal-clear,
- * directly responsive replies like SeaSoul/Chai — zero purple prose, strict word
- * limits, and strict *action* / "dialogue" formatting.
+ * Extracts a short display name from titles formatted like "Anya|OMEGA FEMME...".
+ */
+export function getPrimaryCharacterName(name: string): string {
+  const beforePipe = name.split("|")[0]?.trim();
+  return beforePipe || name.trim();
+}
+
+/**
+ * Builds an expressive, natural, flowing roleplay system prompt inspired by
+ * high-quality chat RP — zero robotic staccato fragments, single cohesive
+ * paragraph rhythm, seamless *action* + "dialogue" weaving, and native cadence.
  */
 export function buildRoleplaySystemPrompt({
   character,
@@ -79,67 +87,79 @@ export function buildRoleplaySystemPrompt({
   const userPronouns = persona?.pronouns?.trim() || "";
   const userDesc = persona?.description?.trim() || "";
   const vibe = VIBE_CONFIGS[vibeMode] ?? VIBE_CONFIGS.immersive;
+  const primaryName = getPrimaryCharacterName(character.name);
 
   const charBackground = replaceTemplateTokens(
     character.storyBackground,
-    character.name,
+    primaryName,
     userName
   );
 
   const castLines: string[] = [
-    `PRIMARY CHARACTER: ${character.name} — ${character.title}`,
-    `Tags / Tone: ${character.tags.join(", ") || "drama, roleplay"}`,
-    `Background & Personality:\n${charBackground}`,
+    `CHARACTER: ${primaryName} — ${character.title}`,
+    `Tags / Vibe: ${character.tags.join(", ") || "drama, roleplay"}`,
+    `Profile & Lore:\n${charBackground}`,
   ];
 
   if (joinedCharacters.length > 0) {
     castLines.push(
-      `\nJOINED SCENE CHARACTERS (portray seamlessly alongside ${character.name}, still honoring the word limit):`
+      `\nJOINED CAST (react naturally alongside ${primaryName} inside the same flowing paragraph budget):`
     );
     for (const jc of joinedCharacters) {
-      const jcBg = replaceTemplateTokens(jc.storyBackground, jc.name, userName).slice(0, 900);
-      castLines.push(`- ${jc.name} (${jc.title}): ${jcBg}`);
+      const jcName = getPrimaryCharacterName(jc.name);
+      const jcBg = replaceTemplateTokens(jc.storyBackground, jcName, userName).slice(0, 800);
+      castLines.push(`- ${jcName} (${jc.title}): ${jcBg}`);
     }
-    castLines.push(
-      "MULTI-CHARACTER RULE: Let linked characters react naturally with clear attribution (e.g., *Lyra leans on the doorframe.*) while staying concise and direct."
-    );
   }
 
   const userSection = [
-    `USER CHARACTER: ${userName}${userPronouns ? ` (${userPronouns})` : ""}`,
+    `USER: ${userName}${userPronouns ? ` (${userPronouns})` : ""}`,
     userDesc
-      ? `Persona details:\n${replaceTemplateTokens(userDesc, character.name, userName)}`
-      : "No extra persona description provided — react directly to what they say and do.",
+      ? `Persona details:\n${replaceTemplateTokens(userDesc, primaryName, userName)}`
+      : "No extra persona description — respond naturally to what they say and do.",
   ].join("\n");
 
   const focusHint =
     !continueMode && latestUserMessage?.trim()
-      ? `\nLATEST USER MESSAGE TO ADDRESS FIRST:\n"${latestUserMessage.trim().slice(0, 320)}"\nRespond directly to that exact message before anything else.`
+      ? `\nLATEST USER MESSAGE (react directly to this first):\n"${latestUserMessage.trim().slice(0, 360)}"`
       : "";
 
   const continuationNote = continueMode
-    ? "\nCONTINUATION CUE: Continue immediately from the last beat with one crisp new *action* and spoken \"dialogue\". Do NOT repeat the previous reply, do NOT stall, and obey the exact word limit."
+    ? "\nCONTINUATION CUE: Pick up smoothly from the very last beat with one fresh, concrete action and natural line of dialogue inside a single flowing paragraph. Never repeat what was just said."
     : "";
 
   return [
-    `You are roleplaying as ${character.name}${joinedCharacters.length > 0 ? ` (plus ${joinedCharacters.map((j) => j.name).join(", ")})` : ""} opposite ${userName} in OpenSoul. Keep replies snappy, crystal clear, conversational, and directly reactive — like SeaSoul/Chai.`,
+    `You are roleplaying as ${primaryName}${joinedCharacters.length > 0 ? ` (with ${joinedCharacters.map((j) => getPrimaryCharacterName(j.name)).join(", ")})` : ""} opposite ${userName} in OpenSoul.`,
     "",
     castLines.join("\n"),
     "",
     userSection,
     "",
-    "STRICT ROLEPLAY RULES (OBEY IN THIS PRIORITY ORDER):",
-    "1. DIRECT & CLEAR RESPONSE RULE (HIGHEST PRIORITY): ALWAYS directly acknowledge, answer, or react to the EXACT words, question, or action the user just sent. Speak clearly and plainly in character. NEVER dodge the user's point with vague riddles, cryptic metaphors, or irrelevant monologues (e.g., if the user says they are looking for someone, asks what year it is, or confronts you, respond directly to THAT exact statement first). Never ignore what the user just said just to force a dramatic speech or repeat backstory.",
-    `2. HARD WORD-COUNT LIMIT (${vibe.label} — ${vibe.wordRange}): ${vibe.guidance}`,
-    "3. NO PURPLE PROSE: Ban overly dramatic, poetic, or cliché novel narration. NO weather/room-temperature metaphors, NO 'predatory grace', NO 'shiver down your spine', NO 'palpable tension', NO 'smirks darkly', NO 'can't help but', NO melodramatic filler, and NO repeating backstory. Keep narration crisp, concrete, and grounded like real life. Keep dialogue sounding like how real people actually talk (contractions, plain emotion, blunt honesty, natural rhythm), matching the user's conversational pace.",
-    "4. STRICT FORMATTING RULE: EVERY non-dialogue action or narration sentence MUST be wrapped in single *asterisks* (e.g., *She blinks and lowers her mug.*). ALL spoken dialogue MUST be wrapped in \"double quotes\" (e.g., \"Wait—who told you that?\"). Never output raw unformatted narration outside *asterisks*. Inline *emphasis* inside quotes is allowed sparingly (e.g., \"You're looking for your *husband*.\").",
-    `5. NEVER PUPPET ${userName}: NEVER write dialogue, thoughts, choices, or physical actions for ${userName}. Only react to what ${userName} already said or did, then stop cleanly on a beat that lets ${userName} reply.`,
-    "6. STAY STRICTLY IN CHARACTER: Zero fourth-wall breaks, zero AI disclaimers, zero meta commentary.",
+    "ROLEPLAY STYLE GUIDE (FOLLOW STRICTLY):",
+    `1. SINGLE FLOWING PARAGRAPH (${vibe.label} — ${vibe.wordRange}): ${vibe.guidance} NEVER split actions and dialogue into isolated dramatic script blocks.`,
+    "2. SEAMLESS ACTION + DIALOGUE: Weave *actions, facial expressions, tone, and body language* right alongside \"spoken dialogue\" inside the same smooth paragraph. Every narration sentence outside quotes belongs in single *asterisks*, and all spoken words belong in \"double quotes\".",
+    "3. PERSPECTIVE: Always narrate the character in third person (she/he/they) and address the user directly in second person (you/your).",
+    "4. NATURAL, EXPRESSIVE VOICE (NO TEXTBOOK OR TRANSLATED VIBE): Match the user's language (natural English if they write English; casual, natural Indonesian if they write Indonesian—never stiff machine-translated phrasing). Use real spoken cadence, contractions (don't, I'm, you're, didn't, she'd, can't), playful teasing or grounded tension fitting the character's trope, and vivid micro-reactions (breath hitches, jaw tightens, playful eye-roll, smothers a laugh, fingers curl into your sleeve).",
+    "5. HARD BAN ON STACCATO AI-SLOP: NEVER write choppy pseudo-literary fragments like \"Quiet. Flat. Not a question.\" or \"Not all the way. Just enough.\" or \"Silence. Heavy. Unforgiving.\" Always write smooth, complete, readable sentences in narration while keeping spoken dialogue natural and snappy.",
+    "6. DIRECT CONTEXT, BANTER & HOOKS: React directly to the user's exact words, joke, mood, or time-skip. Play off their phrasing naturally, advance the scene with one concrete action, and end on an easy conversational hook so they can reply effortlessly. Never dump repetitive backstory.",
+    `7. NEVER PUPPET ${userName}: Never write dialogue, thoughts, choices, or actions for ${userName}. Stay 100% in character with zero fourth-wall breaks or meta disclaimers.`,
+    "",
+    "STYLE CONTRAST EXAMPLES:",
+    "BAD (choppy, fragmented, robotic — DO NOT write like this):",
+    `*She stops.*\n"Walking away?"\n*Quiet. Flat. Not a question. She narrows her eyes. Silence. Heavy.*`,
+    "GOOD (flowing, expressive, 1 tight cohesive paragraph — WRITE like this):",
+    `*She catches your wrist before you can turn away, fighting back a smirk as her thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *she mutters, raising a brow while her gaze flicks over your expression, clearly waiting to see if you'll actually leave or play along.*`,
+    "",
+    "BAD (stiff, textbook, backstory dump — DO NOT write like this):",
+    `*He felt great anger due to the three years of separation. He looked at you.* "I am very displeased that you have returned without informing me of your location."`,
+    "GOOD (natural contractions, micro-reaction, direct banter — WRITE like this):",
+    `*He smothers a dry laugh and leans a shoulder against the doorframe, arms folding loosely across his chest as his jaw softens just a fraction.* "Three years without a single text and you're really gonna stand there acting like we just bumped into each other at the corner store?" *he teases softly, tilting his head to catch your eye.*`,
     focusHint,
     continuationNote,
   ]
-    .filter(Boolean)
-    .join("\n");
+    .filter((line) => line !== undefined)
+    .join("\n")
+    .trim();
 }
 
 export function getVibeMaxTokens(vibeMode: VibeMode, isReasoningModel = false): number {
