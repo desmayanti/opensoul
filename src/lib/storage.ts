@@ -142,7 +142,11 @@ function sanitizeMessages(rawMessages: unknown, fallbackIso: string) {
  * as a record map) into unique UUID-style ConversationSession entries so zero
  * history is lost.
  */
-export function migrateConversationSessions(rawChats: unknown): ConversationSession[] {
+export function migrateConversationSessions(
+  rawChats: unknown,
+  options?: { upgradeLegacyImmersive?: boolean }
+): ConversationSession[] {
+  const upgradeLegacyImmersive = Boolean(options?.upgradeLegacyImmersive);
   const now = new Date().toISOString();
   let list: Array<Partial<ConversationSession> & { activePersonaId?: string | null }> = [];
 
@@ -195,12 +199,16 @@ export function migrateConversationSessions(rawChats: unknown): ConversationSess
         raw.vibeMode === "short" ||
         raw.vibeMode === "immersive" ||
         raw.vibeMode === "detailed"
-          ? raw.vibeMode
+          ? upgradeLegacyImmersive && raw.vibeMode === "immersive"
+            ? "chai"
+            : raw.vibeMode
           : "chai",
       temperature:
-        typeof raw.temperature === "number" && Number.isFinite(raw.temperature)
-          ? raw.temperature
-          : 1.0,
+        upgradeLegacyImmersive && raw.vibeMode === "immersive"
+          ? 1.0
+          : typeof raw.temperature === "number" && Number.isFinite(raw.temperature)
+            ? raw.temperature
+            : 1.0,
       modelOverride:
         typeof raw.modelOverride === "string" && raw.modelOverride.trim()
           ? migrateLegacyGroqModel(raw.modelOverride)
@@ -229,17 +237,38 @@ export function migrateConversationSessions(rawChats: unknown): ConversationSess
 
 function migratePersistedState(state: Partial<OpenSoulState>): Partial<OpenSoulState> {
   const safeState = isPlainObject(state) ? state : {};
-  const nextSettings = isPlainObject(safeState.settings)
+  const rawSettings = isPlainObject(safeState.settings)
+    ? (safeState.settings as unknown as OpenSoulState["settings"])
+    : undefined;
+  const shouldUpgradeLegacyImmersive = Boolean(rawSettings && !rawSettings.chaiDefaultApplied);
+  const nextSettings = rawSettings
     ? {
-        ...(safeState.settings as unknown as OpenSoulState["settings"]),
+        ...rawSettings,
         model: migrateLegacyGroqModel(
-          typeof safeState.settings.model === "string" ? safeState.settings.model : ""
+          typeof rawSettings.model === "string" ? rawSettings.model : ""
         ),
+        ...(shouldUpgradeLegacyImmersive
+          ? {
+              defaultVibeMode:
+                rawSettings.defaultVibeMode === "immersive" || !rawSettings.defaultVibeMode
+                  ? ("chai" as const)
+                  : rawSettings.defaultVibeMode,
+              defaultTemperature:
+                rawSettings.defaultVibeMode === "immersive" || !rawSettings.defaultVibeMode
+                  ? 1.0
+                  : rawSettings.defaultTemperature,
+              chaiDefaultApplied: true,
+            }
+          : { chaiDefaultApplied: true }),
       }
     : undefined;
 
   const nextChats =
-    safeState.chats !== undefined ? migrateConversationSessions(safeState.chats) : undefined;
+    safeState.chats !== undefined
+      ? migrateConversationSessions(safeState.chats, {
+          upgradeLegacyImmersive: shouldUpgradeLegacyImmersive,
+        })
+      : undefined;
 
   // Migrate persisted multi-account registry safely if present
   let nextAccounts: Record<string, StoredAccountRecord> | undefined;
@@ -286,7 +315,9 @@ function migratePersistedState(state: Partial<OpenSoulState>): Partial<OpenSoulS
         customCharacters: Array.isArray(raw.customCharacters)
           ? (raw.customCharacters as ScopedAccountData["customCharacters"])
           : [],
-        chats: migrateConversationSessions(raw.chats),
+        chats: migrateConversationSessions(raw.chats, {
+          upgradeLegacyImmersive: shouldUpgradeLegacyImmersive,
+        }),
         searchHistory: Array.isArray(raw.searchHistory)
           ? raw.searchHistory.filter((s): s is string => typeof s === "string")
           : [],

@@ -235,6 +235,10 @@ export default function SettingsPage() {
         <div className="grid grid-cols-2 gap-2.5">
           {(["openrouter", "groq"] as AIProvider[]).map((prov) => {
             const active = settings.provider === prov;
+            const provHasServerKey =
+              prov === "openrouter"
+                ? serverStatus.hasServerOpenRouterKey
+                : serverStatus.hasServerGroqKey;
             return (
               <button
                 key={prov}
@@ -247,22 +251,35 @@ export default function SettingsPage() {
                     : "border-white/8 bg-white/2 hover:bg-white/5"
                 )}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="font-display text-sm font-bold text-white">
                     {prov === "openrouter" ? "OpenRouter" : "Groq"}
                   </span>
-                  <span className="rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-semibold text-[#E2B8B8]">
-                    $0 FREE
-                  </span>
+                  <div className="flex items-center gap-1">
+                    {provHasServerKey && (
+                      <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                        SERVER KEY
+                      </span>
+                    )}
+                    <span className="rounded-full bg-white/8 px-2 py-0.5 text-[10px] font-semibold text-[#E2B8B8]">
+                      {prov === "openrouter" ? "FREE + RP" : "$0 FREE"}
+                    </span>
+                  </div>
                 </div>
                 <p className="mt-1 text-[11px] text-zinc-400">
                   {prov === "openrouter"
-                    ? "Llama 3.3 70B, DeepSeek V3, Mistral Small free tiers"
-                    : "GPT-OSS 120B (recommended), Qwen 3.8 27B, GPT-OSS 20B"}
+                    ? "Best for freer RP — paste any live free or paid model ID"
+                    : "Fast default fallback — GPT-OSS 120B, Qwen 3.8 27B, GPT-OSS 20B"}
                 </p>
               </button>
             );
           })}
+        </div>
+
+        {/* Provider Tone Tip */}
+        <div className="rounded-2xl border border-accent-border/45 bg-accent-burgundy/20 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-zinc-300">
+          <span className="font-semibold text-[#EFE0E0]">RP Tip:</span> Groq models are super fast and great as a default fallback, but tend to sound more formal or polite. For raw slang, rough dialogue, and chaotic tone matching, switch to{" "}
+          <strong className="text-slate-50">OpenRouter</strong> and paste a dedicated roleplay or creative-writing model ID below.
         </div>
 
         {/* Preset Models */}
@@ -304,25 +321,36 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* Custom Model ID */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <label className="font-semibold text-zinc-300">
-              Custom Model ID (Groq or OpenRouter)
+        {/* Custom Model ID (Prominent for OpenRouter RP models) */}
+        <div className="space-y-2 rounded-2xl border border-accent/40 bg-surface-elevated p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <label className="font-semibold text-slate-50">
+              Custom Model ID — Paste Any OpenRouter or Groq Model
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                const defaultId =
-                  settings.provider === "groq"
-                    ? "openai/gpt-oss-120b"
-                    : "meta-llama/llama-3.3-70b-instruct:free";
-                updateSettings({ model: defaultId });
-              }}
-              className="text-[11px] font-medium text-accent-hover hover:text-[#E2B8B8]"
-            >
-              Reset default
-            </button>
+            <div className="flex items-center gap-3">
+              <a
+                href="https://openrouter.ai/models"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E2B8B8] hover:text-slate-50"
+              >
+                Browse OpenRouter catalog
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultId =
+                    settings.provider === "groq"
+                      ? "openai/gpt-oss-120b"
+                      : "meta-llama/llama-3.3-70b-instruct:free";
+                  updateSettings({ model: defaultId });
+                }}
+                className="text-[11px] font-medium text-accent-hover hover:text-[#E2B8B8]"
+              >
+                Reset default
+              </button>
+            </div>
           </div>
           <input
             type="text"
@@ -331,12 +359,12 @@ export default function SettingsPage() {
             placeholder={
               settings.provider === "groq"
                 ? "openai/gpt-oss-120b or qwen/qwen3.8-27b"
-                : "meta-llama/llama-3.3-70b-instruct:free"
+                : "Paste any free or paid OpenRouter RP model ID"
             }
-            className="w-full rounded-xl border border-white/10 bg-surface px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-accent/60"
+            className="w-full rounded-xl border border-white/15 bg-surface px-3.5 py-2.5 font-mono text-xs text-slate-50 placeholder-zinc-500 outline-none focus:border-accent"
           />
-          <p className="text-[11px] text-zinc-500">
-            Plug in any dedicated RP or less-filtered model ID for {settings.provider === "groq" ? "Groq" : "OpenRouter"} without editing code.
+          <p className="text-[11px] leading-relaxed text-zinc-400">
+            Paste any free or paid creative-writing / roleplay model slug from OpenRouter&apos;s live catalog (or any Groq ID) — switches immediately with zero code changes.
           </p>
         </div>
 

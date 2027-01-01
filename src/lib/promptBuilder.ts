@@ -15,15 +15,15 @@ export interface VibeConfig {
 export const VIBE_CONFIGS: Record<VibeMode, VibeConfig> = {
   chai: {
     id: "chai",
-    label: "Chai (Raw)",
+    label: "Chai (Short & Raw)",
     shortLabel: "Chai",
-    wordRange: "25–55 words",
-    summary: "Short, loud, reactive, chaotic energy — matches ALL CAPS & banter",
-    maxTokens: 150,
-    reasoningMaxTokens: 160,
+    wordRange: "20–45 words",
+    summary: "1–3 short lines, raw spoken energy — matches ALL CAPS & slang",
+    maxTokens: 120,
+    reasoningMaxTokens: 125,
     defaultTemperature: 1.0,
     guidance:
-      "STRICTLY 25–55 words, 1–3 brief lines. Dialogue carries ~70% of the reply. Keep actions tiny, physical, and instant.",
+      "STRICTLY 1–3 short lines max (~20–45 words total). Dialogue leads (~75%), actions stay quick and physical (a few words each).",
   },
   short: {
     id: "short",
@@ -136,11 +136,80 @@ export function extractMentionedNames(
   return [...found.values()];
 }
 
+export type DetectedPov = "first" | "third" | "unknown";
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Detects whether a character's First Message narrates in first person
+ * (`I`/`me`/`my`) or third person (`she`/`he`/`they`/character name) by
+ * inspecting narration/action text outside double-quoted dialogue.
+ */
+export function detectFirstMessagePov(
+  firstMessage: string,
+  primaryName: string
+): DetectedPov {
+  if (!firstMessage?.trim()) return "unknown";
+
+  // Strip spoken dialogue in straight or smart double quotes so "I" inside quotes doesn't skew POV
+  const narrationOnly = firstMessage
+    .replace(/"[^"]*"/g, " ")
+    .replace(/“[^”]*”/g, " ")
+    .trim();
+  if (!narrationOnly) return "unknown";
+
+  const firstMatches =
+    narrationOnly.match(/\b(i|i'm|i've|i'll|i'd|i’m|i’ve|i’ll|i’d|my|me|myself)\b/gi) ??
+    [];
+  const thirdMatches =
+    narrationOnly.match(
+      /\b(she|he|they|her|his|their|hers|him|them|herself|himself|themselves)\b/gi
+    ) ?? [];
+
+  const firstScore = firstMatches.length;
+  let thirdScore = thirdMatches.length;
+
+  const firstNameToken = primaryName.trim().split(/\s+/)[0] ?? "";
+  if (
+    firstNameToken.length >= 3 &&
+    firstNameToken.toLowerCase() !== "the" &&
+    firstNameToken.toLowerCase() !== "you"
+  ) {
+    const nameRegex = new RegExp(`\\b${escapeRegExp(firstNameToken)}\\b`, "gi");
+    thirdScore += (narrationOnly.match(nameRegex) ?? []).length;
+  }
+
+  if (firstScore > thirdScore && firstScore >= 1) return "first";
+  if (thirdScore > firstScore && thirdScore >= 1) return "third";
+  return "unknown";
+}
+
+function trimVoiceSample(text: string, maxChars = 600): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  const lastBreak = Math.max(
+    slice.lastIndexOf("\n"),
+    slice.lastIndexOf(". "),
+    slice.lastIndexOf("! "),
+    slice.lastIndexOf("? "),
+    slice.lastIndexOf('"')
+  );
+  if (lastBreak >= Math.floor(maxChars * 0.55)) {
+    return `${slice.slice(0, lastBreak + 1).trimEnd()}...`;
+  }
+  const lastSpace = slice.lastIndexOf(" ");
+  return `${(lastSpace > 0 ? slice.slice(0, lastSpace) : slice).trimEnd()}...`;
+}
+
 /**
  * Builds the OpenSoul roleplay system prompt:
- * - Default "chai" mode: fast, short, emotional, reactive, ALL CAPS energy-matched Chai-style RP
+ * - Mirrors voice DNA, slang, punctuation, energy, and POV from Background + First Message
+ * - Default "chai" mode: ultra-short (20–45 words, 1–3 lines), raw, loud, reactive RP
  * - Other modes ("short" Punchy, "immersive" Natural, "detailed" Expressive): flowing natural RP
- * - Always injects [STICKY STORY MEMORY] right after the character card and a 2-line final reminder
+ * - Injects [STICKY STORY MEMORY] + POV disambiguation + 2-line end reinforcement
  */
 export function buildRoleplaySystemPrompt({
   character,
@@ -164,6 +233,39 @@ export function buildRoleplaySystemPrompt({
     primaryName,
     userName
   );
+  const resolvedFirstMessage = character.firstMessage?.trim()
+    ? replaceTemplateTokens(character.firstMessage, primaryName, userName)
+    : "";
+  const detectedPov = detectFirstMessagePov(resolvedFirstMessage, primaryName);
+  const voiceSample = resolvedFirstMessage
+    ? trimVoiceSample(resolvedFirstMessage, 600)
+    : "";
+
+  const povRuleLine =
+    detectedPov === "first"
+      ? `FIRST PERSON (I / me / my) addressing ${userName} as you/your — the First Message is in first person, so DO NOT flip into stiff third-person novel narration.`
+      : detectedPov === "third"
+        ? `THIRD PERSON (she / he / they) addressing ${userName} as you/your — keep narration in third person to match the First Message.`
+        : `AUTO-MATCH THE FIRST MESSAGE'S POV: if it narrates with I/me/my, reply in first person (I/me/my); if it narrates with she/he/they, stay in third person (she/he/they).`;
+
+  const povShortLabel =
+    detectedPov === "first"
+      ? "first-person (I/me/my)"
+      : detectedPov === "third"
+        ? "third-person (she/he/they)"
+        : "First Message's";
+
+  const voiceMirrorBlock = [
+    "[CHARACTER VOICE & STYLE MIRROR — PRIMARY BLUEPRINT]",
+    "- Treat the Character Background AND First Message as your exact style & personality blueprint, NOT just lore.",
+    "- Mirror the First Message's exact vibe: vocabulary level, slang, casual/rough wording, emotional intensity, punctuation (!, ?!, ..., ~, ALL CAPS shouts), attitude, and pacing.",
+    `- Auto-POV Lock: Narrate in ${povRuleLine}`,
+    "- Continuity Anchor: Stay strictly inside the immediate scene established by the First Message and recent turns. Do NOT invent contradicting plotlines or jump to unrelated settings.",
+  ].join("\n");
+
+  const voiceSampleBlock = voiceSample
+    ? `\n[VOICE SAMPLE — MATCH THIS TONE, GRAMMAR & ENERGY]\n${voiceSample}`
+    : "";
 
   const castLines: string[] = [
     `CHARACTER: ${primaryName} — ${character.title}`,
@@ -221,50 +323,65 @@ export function buildRoleplaySystemPrompt({
     ? "\nCONTINUATION CUE: Continue right off your last beat with one immediate physical reaction and raw spoken line. Do not repeat yourself or stall."
     : "";
 
+  const chaiGoodExample =
+    detectedPov === "first"
+      ? `*My jaw drops and I grab your jacket sleeve.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *My voice cracks.* "WAIT—you're seriously walking out?!"`
+      : `*Her jaw drops and she grabs your jacket sleeve.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *Her voice cracks.* "WAIT—you're seriously walking out?!"`;
+
+  const naturalGoodExample =
+    detectedPov === "first"
+      ? `*I catch your wrist before you can turn away, fighting back a smirk as my thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *I mutter, raising a brow while waiting to see if you'll actually leave.*`
+      : `*She catches your wrist before you can turn away, fighting back a smirk as her thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *she mutters, raising a brow while waiting to see if you'll actually leave.*`;
+
   const styleRules =
     vibe.id === "chai"
       ? [
-          "CHAI (RAW) ROLEPLAY RULES (HARD RULES — OBEY ALL):",
-          `1. SHORT & PUNCHY ONLY (${vibe.wordRange}): ${vibe.guidance} Talk like a real reactive person in a fast chat RP, NOT a novel.`,
-          "2. ZERO PURPLE PROSE / METAPHOR SLOP (HARD BAN): Strictly forbid poetic filler like \"bruise being pressed on\", \"exhaustion flickering\", \"quieter than you'd expect\", \"unshakeable calm firmness\", \"shattered silence\", or \"words hang heavy\". Show raw, immediate physical/emotional reactions instead.",
-          "3. MIRROR USER ENERGY & ALL CAPS: If the user yells in ALL CAPS, accuses, curses, panics, laughs, or acts chaotic — MATCH IT immediately! Snap back, panic, laugh out loud, swear naturally if it fits the character, or shout using ALL CAPS, `!`, `?!`, `...`, interrupted dashes (`—`), and raw spoken slang (\"WHAT?!\", \"Are you SERIOUS right now?!\", \"No way—\", \"Stop talking bull—\"). Do NOT default to calm/sad/whispering therapist energy unless the scene is genuinely quiet.",
-          "4. DIRECT BEAT-BY-BEAT REACTION (NEVER IGNORE DETAILS): Catch EVERY specific detail in the user's latest message — names dropped (e.g. Elise, Lana), accusations (slapping, lying, cheating), physical moves (grabbing a jacket, walking out) — and confront, deny, panic, or react to ALL of them immediately. Never repeat stale intro lore.",
-          "5. NATURAL SPOKEN LANGUAGE: Match the user's language (expressive casual English with contractions/slang if they write English; natural casual Indonesian if they write Indonesian — zero textbook machine-translation vibe).",
-          `6. FORMAT & NO PUPPETING: Wrap brief actions in single *asterisks* and spoken words in "double quotes". Always narrate ${primaryName} in third person (she/he/they) and address ${userName} in second person (you/your). NEVER speak, think, or act for ${userName}.`,
+          "CHAI (SHORT & RAW) ROLEPLAY RULES (HARD RULES — OBEY ALL):",
+          `1. ULTRA-SHORT ONLY (${vibe.wordRange}): ${vibe.guidance} Talk like a real person in a fast chat RP, NOT a novel.`,
+          "2. ZERO PURPLE PROSE (HARD BAN): Strictly forbid literary filler like \"eyes wide and suspicious behind a veil of hair\", \"years of numb endurance\", \"refusing to drop her guard even a centimeter\", \"cold predator\", \"bruise being pressed on\", \"exhaustion flickering\", \"quieter than you'd expect\", \"unshakeable calm firmness\", \"shattered silence\", or \"words hang heavy\".",
+          "3. MIRROR INTENSITY, SLANG & ALL CAPS: When the user shouts in ALL CAPS, curses, panics, teases, or snaps — MATCH that energy immediately with raw spoken slang, cut-off sentences (\"WAIT—\", \"ARE YOU SERIOUS?!\"), punctuation (!, ?!, ..., ~), and natural ALL CAPS when angry, shocked, or yelling. Do NOT sanitize a gritty, blunt, or foul-mouthed character into polite therapist speech.",
+          "4. DIRECT BEAT-BY-BEAT REACTION: Catch EVERY specific detail in the user's latest message — names dropped, accusations, physical moves — and confront, deny, panic, or react right inside the current scene. Never repeat stale intro lore.",
+          "5. NATURAL SPOKEN LANGUAGE: Match the user's language (expressive casual English with contractions/slang, or natural casual Indonesian — zero stiff textbook translation).",
+          `6. FORMAT, POV & NO PUPPETING: Wrap short actions in paired *asterisks* (never leave an unclosed *) and spoken words in "double quotes". Keep narration in ${povShortLabel}. NEVER speak, think, or act for ${userName}.`,
           "",
           "STYLE CONTRAST EXAMPLES:",
-          "BAD (boring, slow, poetic, ignores slap accusation):",
-          `*Her expression flickers like a bruise being pressed on, exhaustion passing behind her eyes.* "You're not going to meet Elise," *she says, quieter than you'd expect, words hanging heavy in the shattered silence.*`,
-          "GOOD (short, loud, reactive, catches EVERY detail):",
-          `*Her jaw drops and she grabs your jacket sleeve.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *Her voice cracks, panic flaring.* "You're seriously walking out on me right now?!"`,
+          "BAD (long, poetic, purple prose, ignores accusation):",
+          `*Eyes wide and suspicious behind a veil of hair, years of numb endurance flicker across her face, refusing to drop her guard even a centimeter.* "You're not going to meet Elise," *she says, quieter than you'd expect.*`,
+          "GOOD (ultra-short, loud, reactive, matches tone & POV):",
+          chaiGoodExample,
         ]
       : [
           "ROLEPLAY STYLE GUIDE (FOLLOW STRICTLY):",
           `1. FLOWING PARAGRAPH (${vibe.label} — ${vibe.wordRange}): ${vibe.guidance}`,
-          "2. SEAMLESS ACTION + DIALOGUE: Weave *actions, facial expressions, tone, and body language* right alongside \"spoken dialogue\". Every narration sentence goes in single *asterisks* and spoken words in \"double quotes\".",
-          "3. PERSPECTIVE: Narrate the character in third person (she/he/they) and address the user directly in second person (you/your).",
-          "4. NATURAL, EXPRESSIVE VOICE: Match the user's language (casual English with contractions/slang, or natural casual Indonesian). Never write stiff textbook phrasing or choppy pseudo-literary fragments like \"Quiet. Flat. Not a question.\"",
-          `5. DIRECT CONTEXT & NO PUPPETING: React directly to the user's exact words, names, accusations, and actions. Never dump stale backstory, and NEVER speak, think, or act for ${userName}.`,
+          "2. SEAMLESS ACTION + DIALOGUE: Weave *actions, facial expressions, tone, and body language* right alongside \"spoken dialogue\". Always close every *asterisk* pair cleanly.",
+          `3. POV LOCK: Keep narration in ${povShortLabel} and address ${userName} directly as you/your.`,
+          "4. NATURAL, EXPRESSIVE VOICE: Match the First Message's vocabulary, slang, rough/casual tone, and the user's language. Never sanitize gritty characters or write choppy fragments like \"Quiet. Flat. Not a question.\"",
+          `5. DIRECT CONTEXT & NO PUPPETING: Stay in the active scene, react to every word/name/action, never dump stale backstory, and NEVER speak, think, or act for ${userName}.`,
           "",
           "STYLE CONTRAST EXAMPLES:",
           "BAD (choppy, fragmented, stiff):",
           `*She stops.*\n"Walking away?"\n*Quiet. Flat. Not a question. Silence. Heavy.*`,
           "GOOD (flowing, expressive, reactive):",
-          `*She catches your wrist before you can turn away, fighting back a smirk as her thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *she mutters, raising a brow while waiting to see if you'll actually leave.*`,
+          naturalGoodExample,
         ];
 
   const povDisambiguation = [
     "[POV & PRONOUN DISAMBIGUATION — READ USER TURNS CORRECTLY]",
     `- Reading role: "user" messages: User turns are written from ${userName}'s POV. Inside user turns, "I" / "me" / "my" refers to ${userName}, while "you" / "your" inside action text (like *you slap me* or *you push me*) refers to ${primaryName} — NOT ${userName}.`,
-    `- Writing role: "assistant" replies: Keep ${primaryName} in third person (she/he/they) and address ${userName} as you/your.`,
+    `- Writing role: "assistant" replies: Keep ${primaryName}'s narration in ${povShortLabel} and address ${userName} as you/your.`,
     `- If ${userName} writes: *you slap me hard* -> That means ${primaryName} just slapped ${userName}, NOT the other way around. Never flip who hit, hugged, kissed, pushed, or grabbed whom.`,
   ].join("\n");
 
-  const finalReminder =
-    "Latest turn rule: Directly respond to EVERY specific action, name, and accusation in the user's message above. Keep it short, emotional, reactive, and never repeat stale intro lore.";
+  const finalReminder = [
+    `Voice & POV mirror reminder: Match the First Message's exact ${povShortLabel} POV, slang, attitude, punctuation, and rough/casual tone — never sanitize into polite novel prose.`,
+    `Latest turn rule: Stay inside the current scene, directly answer EVERY action, name, and accusation in the user's message above (${vibe.wordRange}), and never repeat stale intro lore.`,
+  ].join("\n");
 
   return [
     `You are roleplaying as ${primaryName}${joinedCharacters.length > 0 ? ` (with ${joinedCharacters.map((j) => getPrimaryCharacterName(j.name)).join(", ")})` : ""} opposite ${userName} in OpenSoul.`,
+    "",
+    voiceMirrorBlock,
+    voiceSampleBlock,
     "",
     castLines.join("\n"),
     memoryBlock,
@@ -291,12 +408,12 @@ export function getVibeMaxTokens(vibeMode: VibeMode, isReasoningModel = false): 
 
 /**
  * Safely trims an AI reply that hit `finish_reason: "length"` so it never ends
- * awkwardly mid-word.
+ * awkwardly mid-word or with a dangling incomplete clause.
  */
 export function trimTruncatedReply(text: string): string {
   const trimmed = text.trimEnd();
   if (!trimmed) return text;
-  if (/[.!?"”’*…—]$/.test(trimmed)) return trimmed;
+  if (/[.!?"”’*…—~]$/.test(trimmed)) return trimmed;
 
   // Prefer trimming back to the last complete sentence ending if reasonably close
   const lastEnd = Math.max(
@@ -316,4 +433,81 @@ export function trimTruncatedReply(text: string): string {
     return `${trimmed.slice(0, lastSpace).replace(/[,;:\-]+$/, "")}...`;
   }
   return trimmed;
+}
+
+function collectSingleAsteriskIndices(text: string): number[] {
+  const indices: number[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "*" && text[i + 1] === "*") {
+      const closeIdx = text.indexOf("**", i + 2);
+      if (closeIdx !== -1) {
+        i = closeIdx + 2;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    if (text[i] === "*") {
+      indices.push(i);
+    }
+    i += 1;
+  }
+  return indices;
+}
+
+function balanceAsterisksInParagraph(para: string): string {
+  const singleIndices = collectSingleAsteriskIndices(para);
+  if (singleIndices.length % 2 === 0) return para;
+
+  const lastIdx = singleIndices[singleIndices.length - 1];
+  const prevChar = para[lastIdx - 1] ?? "";
+  const nextChar = para[lastIdx + 1] ?? "";
+  const looksLikeStrayCloser =
+    /\S/.test(prevChar) && (!nextChar || /[\s"'”’)\],.!?]/.test(nextChar));
+
+  // Case 1: Stray dangling closing `*` with no opener (e.g., `She grins.* "Hey."`)
+  if (looksLikeStrayCloser) {
+    return `${para.slice(0, lastIdx)}${para.slice(lastIdx + 1)}`;
+  }
+
+  // Case 2: Unclosed opening `*` followed later by a dialogue quote (`*She glares. "WHAT?!"`)
+  // Close right before the opening quote so spoken dialogue stays crisp non-italic.
+  const quoteIdx = para.indexOf('"', lastIdx + 1);
+  if (quoteIdx > lastIdx + 1) {
+    const beforeQuote = para.slice(lastIdx + 1, quoteIdx);
+    if (/\S/.test(beforeQuote)) {
+      const insertAt = para.slice(0, quoteIdx).trimEnd().length;
+      if (insertAt > lastIdx + 1) {
+        return `${para.slice(0, insertAt)}*${para.slice(insertAt)}`;
+      }
+    }
+  }
+
+  // Case 3: Unclosed opening `*` running to paragraph end (`*She steps back, glaring.`)
+  const trimmedEnd = para.trimEnd();
+  const trailingWs = para.slice(trimmedEnd.length);
+  return `${trimmedEnd}*${trailingWs}`;
+}
+
+/**
+ * Balances any odd/unclosed single `*` italic marker per paragraph so narration
+ * never breaks into half-plain / half-italic text.
+ */
+export function balanceAsterisks(text: string): string {
+  if (!text || !text.includes("*")) return text;
+  return text
+    .split(/(\n{2,})/)
+    .map((chunk, idx) => (idx % 2 === 1 ? chunk : balanceAsterisksInParagraph(chunk)))
+    .join("");
+}
+
+/**
+ * Post-processes a completed AI reply before final display/storage:
+ * 1. Trims trailing cut-off incomplete sentence when hitting `max_tokens`
+ * 2. Balances any odd/unclosed `*` asterisk per paragraph
+ */
+export function polishAiReply(text: string, hitLengthLimit = false): string {
+  const base = hitLengthLimit ? trimTruncatedReply(text) : text;
+  return balanceAsterisks(base);
 }

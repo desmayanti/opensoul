@@ -95,6 +95,7 @@ export const DEFAULT_SETTINGS: AISettings = {
   defaultVibeMode: "chai",
   defaultTemperature: 1.0,
   streamingEnabled: true,
+  chaiDefaultApplied: true,
 };
 
 export const DEFAULT_PROFILE: UserProfile = {

@@ -23,8 +23,8 @@ import { copyToClipboard } from "@/lib/copyText";
 import {
   VIBE_CONFIGS,
   getPrimaryCharacterName,
+  polishAiReply,
   replaceTemplateTokens,
-  trimTruncatedReply,
 } from "@/lib/promptBuilder";
 import { stripThinkTags } from "@/lib/thinkFilter";
 import { getActiveMessageText, uid } from "@/lib/utils";
@@ -496,7 +496,7 @@ function ChatRoomInner() {
           if (!cleanedFinal.trim()) {
             applyText("*She pauses for a beat, glaring at you.* \"Wait—say that again?\"");
           } else {
-            const polished = hitLengthLimit ? trimTruncatedReply(cleanedFinal) : cleanedFinal;
+            const polished = polishAiReply(cleanedFinal, hitLengthLimit);
             if (polished !== cleanedFinal) {
               applyText(polished);
             }
@@ -864,7 +864,7 @@ function ChatRoomInner() {
     }
   };
 
-  const vibeMeta = VIBE_CONFIGS[chat.vibeMode] ?? VIBE_CONFIGS.immersive;
+  const vibeMeta = VIBE_CONFIGS[chat.vibeMode] ?? VIBE_CONFIGS.chai;
   const showMissingKeyBanner =
     missingKeyNotice || (!hasAnyKey && serverStatus.loaded);
   const showLiveBadge = hasAnyKey;
@@ -936,11 +936,33 @@ function ChatRoomInner() {
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-300/85">
-              <span className="truncate">
+            <div className="flex items-center gap-1.5 text-[11px] text-zinc-300/85">
+              <button
+                type="button"
+                onClick={() => {
+                  if (chat.vibeMode !== "chai") {
+                    applyDrawerSettings({ vibeMode: "chai", temperature: 1.0 });
+                    showToast("Switched to Chai (Short & Raw)", "success");
+                  } else {
+                    setDrawerOpen(true);
+                  }
+                }}
+                title={
+                  chat.vibeMode !== "chai"
+                    ? "Tap to switch to Chai (Short & Raw)"
+                    : "Tap to change reply vibe"
+                }
+                className={
+                  chat.vibeMode === "chai"
+                    ? "shrink-0 rounded-full border border-accent/50 bg-accent-burgundy/55 px-1.5 py-px text-[9.5px] font-semibold uppercase tracking-wide text-[#EFE0E0]"
+                    : "shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-px text-[9.5px] font-semibold uppercase tracking-wide text-amber-200 hover:border-accent/60 hover:bg-accent-burgundy/55 hover:text-[#EFE0E0]"
+                }
+              >
                 {vibeMeta.shortLabel}
-                {activePersona ? ` · as ${activePersona.name}` : ""}
-              </span>
+              </button>
+              {activePersona && (
+                <span className="truncate">as {activePersona.name}</span>
+              )}
               {isDraft && (
                 <span className="shrink-0 rounded-full border border-white/10 bg-white/6 px-1.5 py-px text-[9.5px] font-semibold uppercase tracking-wide text-zinc-300">
                   New

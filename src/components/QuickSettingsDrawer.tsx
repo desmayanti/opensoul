@@ -149,6 +149,50 @@ export function QuickSettingsDrawer({
             </p>
           </div>
 
+          {/* 1-Tap Vibe Switcher */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Reply Vibe (1-Tap)
+              </label>
+              <span className="text-[11px] font-medium text-[#E2B8B8]">
+                {(VIBE_CONFIGS[chat.vibeMode] ?? VIBE_CONFIGS.chai).wordRange}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(Object.keys(VIBE_CONFIGS) as VibeMode[]).map((mode) => {
+                const cfg = VIBE_CONFIGS[mode];
+                const active = chat.vibeMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() =>
+                      applySetting({
+                        vibeMode: mode,
+                        temperature: cfg.defaultTemperature,
+                      })
+                    }
+                    className={cn(
+                      "rounded-xl border px-1.5 py-2 text-center text-xs font-semibold transition",
+                      active
+                        ? "border-accent/65 bg-accent-burgundy/60 text-slate-50"
+                        : "border-white/8 bg-white/3 text-zinc-300 hover:bg-white/8 hover:text-white"
+                    )}
+                  >
+                    {cfg.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] leading-snug text-zinc-400">
+              <span className="font-semibold text-zinc-200">
+                {(VIBE_CONFIGS[chat.vibeMode] ?? VIBE_CONFIGS.chai).label}:
+              </span>{" "}
+              {(VIBE_CONFIGS[chat.vibeMode] ?? VIBE_CONFIGS.chai).summary}
+            </p>
+          </div>
+
           {/* Story Memory (Anti-Lupa System) */}
           <div className="space-y-3 rounded-2xl border border-accent-border/45 bg-surface-elevated p-3.5">
             <div className="flex items-center justify-between gap-2">
@@ -259,43 +303,6 @@ export function QuickSettingsDrawer({
               >
                 + Manage Personas
               </Link>
-            </div>
-          </div>
-
-          {/* Vibe / Response Length */}
-          <div className="space-y-2.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Response Length & Vibe
-            </label>
-            <div className="grid grid-cols-1 gap-2">
-              {(Object.keys(VIBE_CONFIGS) as VibeMode[]).map((mode) => {
-                const cfg = VIBE_CONFIGS[mode];
-                const active = chat.vibeMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() =>
-                      applySetting({
-                        vibeMode: mode,
-                        temperature: cfg.defaultTemperature,
-                      })
-                    }
-                    className={cn(
-                      "rounded-2xl border px-3.5 py-2.5 text-left transition",
-                      active
-                        ? "border-accent-border/70 bg-accent-burgundy/45 text-white"
-                        : "border-white/8 bg-white/2 text-zinc-300 hover:bg-white/5"
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold">{cfg.label}</span>
-                      <span className="text-[11px] text-zinc-400">{cfg.wordRange}</span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-zinc-400">{cfg.summary}</p>
-                  </button>
-                );
-              })}
             </div>
           </div>
 

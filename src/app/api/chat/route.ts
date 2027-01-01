@@ -2,9 +2,11 @@ import { NextRequest } from "next/server";
 import type { AIProvider, Character, UserPersona, VibeMode } from "@/types";
 import {
   buildRoleplaySystemPrompt,
+  detectFirstMessagePov,
   extractMentionedNames,
   getPrimaryCharacterName,
   getVibeMaxTokens,
+  replaceTemplateTokens,
 } from "@/lib/promptBuilder";
 import {
   AI_HEADER_KEY,
@@ -69,6 +71,64 @@ function estimateTokens(text: string): number {
  * Keeps up to the last 28 messages while staying safely inside ~5,000
  * estimated tokens (always preserving the most recent message).
  */
+type ApiMessage = { role: "system" | "user" | "assistant"; content: string };
+
+function detectThirdPersonPronoun(character: Character): "He" | "She" {
+  const narration = `${character.storyBackground || ""} ${character.firstMessage || ""}`
+    .replace(/"[^"]*"/g, " ")
+    .replace(/“[^”]*”/g, " ");
+  const maleCount = (narration.match(/\b(he|him|his|himself)\b/gi) ?? []).length;
+  const femaleCount = (narration.match(/\b(she|her|hers|herself)\b/gi) ?? []).length;
+  return maleCount > femaleCount ? "He" : "She";
+}
+
+function buildChaiFewShotMessages(
+  pov: "first" | "third" | "unknown",
+  thirdPronoun: "He" | "She"
+): ApiMessage[] {
+  const isFirst = pov === "first";
+  const subj = thirdPronoun;
+  const poss = thirdPronoun === "He" ? "his" : "her";
+  return [
+    {
+      role: "user",
+      content: "Seriously, why are you staring at me like that?",
+    },
+    {
+      role: "assistant",
+      content: isFirst
+        ? '*I roll my eyes and smirk.* "What? Can\'t I look for a second? Relax, you\'re fine."'
+        : `*${subj} rolls ${poss} eyes and smirks.* "What? Can't I look for a second? Relax, you're fine."`,
+    },
+    {
+      role: "user",
+      content: "WHAT THE HELL?! Stop lying to me right now!!",
+    },
+    {
+      role: "assistant",
+      content: isFirst
+        ? '*I whip around, eyes wide.* "HEY—don\'t yell at me! I\'m NOT lying, are you kidding me?!"'
+        : `*${subj} whips around, eyes wide.* "HEY—don't yell at me! I'm NOT lying, are you kidding me?!"`,
+    },
+    {
+      role: "system",
+      content:
+        "[END STYLE EXAMPLES — Real conversation starts next. Match ONLY the short length, contractions, and energy—ignore example plot content.]",
+    },
+  ];
+}
+
+function flattenSystemMessages(messages: ApiMessage[]): ApiMessage[] {
+  const systemParts: string[] = [];
+  const nonSystem: ApiMessage[] = [];
+  for (const m of messages) {
+    if (m.role === "system") systemParts.push(m.content);
+    else nonSystem.push(m);
+  }
+  if (systemParts.length === 0) return nonSystem;
+  return [{ role: "system", content: systemParts.join("\n\n") }, ...nonSystem];
+}
+
 function trimContextHistory(messages: IncomingMessage[]): IncomingMessage[] {
   const sliced = messages.slice(-MAX_HISTORY_MESSAGES);
   let totalTokens = sliced.reduce((sum, m) => sum + estimateTokens(m.content), 0);
@@ -359,36 +419,71 @@ export async function POST(req: NextRequest) {
       ...(body.joinedCharacters ?? []).map((jc) => getPrimaryCharacterName(jc.name)),
     ]);
 
+    const resolvedFirstMessage = body.character.firstMessage?.trim()
+      ? replaceTemplateTokens(body.character.firstMessage, charShortName, userName)
+      : "";
+    const detectedPov = detectFirstMessagePov(resolvedFirstMessage, charShortName);
+    const thirdPronoun = detectThirdPersonPronoun(body.character);
+
+    // Dynamic Energy Detector — inspect the user's latest message directly
+    const lastUserMsg =
+      !continueMode && lastHistoryMsg?.role === "user"
+        ? lastHistoryMsg.content
+        : "";
+    const letters = lastUserMsg.replace(/[^a-zA-Z]/g, "");
+    const upperRatio =
+      letters.length > 0
+        ? (letters.match(/[A-Z]/g)?.length ?? 0) / letters.length
+        : 0;
+    const isYelling = upperRatio > 0.45 || /[?!]{2,}/.test(lastUserMsg);
+
+    const energyHint = isYelling
+      ? "USER IS YELLING/INTENSE. React immediately with raw emotion, loud ALL CAPS phrasing, fast spoken slang, 1-2 punchy lines MAX. NO calm poetic descriptions."
+      : "Keep it short (20-45 words), casual, natural contractions, react directly to the user's exact words.";
+
     const systemPrompt = buildRoleplaySystemPrompt({
       character: body.character,
       joinedCharacters: body.joinedCharacters ?? [],
       persona: body.persona ?? null,
       vibeMode,
       continueMode,
-      latestUserMessage:
-        !continueMode && lastHistoryMsg?.role === "user"
-          ? lastHistoryMsg.content
-          : undefined,
+      latestUserMessage: lastUserMsg || undefined,
       pinnedMemory: typeof body.pinnedMemory === "string" ? body.pinnedMemory : undefined,
       autoSummary: typeof body.autoSummary === "string" ? body.autoSummary : undefined,
       recentMentionedNames,
     });
 
-    const apiMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    const apiMessages: ApiMessage[] = [
       { role: "system", content: systemPrompt },
-      ...sanitizedHistory,
+      ...(isChai ? buildChaiFewShotMessages(detectedPov, thirdPronoun) : []),
     ];
 
     if (continueMode) {
+      apiMessages.push(...sanitizedHistory);
+      if (isChai) {
+        apiMessages.push({ role: "system", content: energyHint });
+      }
       apiMessages.push({
         role: "user",
         content: `(Continue right off your last beat as ${charShortName} with one immediate reaction and natural spoken line. Do not speak or act for ${userName}.)`,
       });
     } else if (sanitizedHistory.length === 0) {
+      if (isChai) {
+        apiMessages.push({ role: "system", content: energyHint });
+      }
       apiMessages.push({
         role: "user",
         content: `(Begin the scene right in character with a quick visual beat and punchy spoken line.)`,
       });
+    } else if (lastHistoryMsg?.role === "user") {
+      // Insert energyHint right before the final user message for maximum obedience
+      apiMessages.push(...sanitizedHistory.slice(0, -1));
+      if (isChai || isYelling) {
+        apiMessages.push({ role: "system", content: energyHint });
+      }
+      apiMessages.push(lastHistoryMsg);
+    } else {
+      apiMessages.push(...sanitizedHistory);
     }
 
     const requestedProviderRaw = req.headers.get(AI_HEADER_PROVIDER)?.toLowerCase();
@@ -440,15 +535,16 @@ export async function POST(req: NextRequest) {
       }
 
       const minimalEffort = getGroqMinimalReasoningEffort(attempt.provider, attempt.model);
-      // Hard tight output caps (150 for Chai, 200-260 for others — never 640!)
+      // Hard tight output caps (120 for Chai, 200-260 for others — never 640!)
       const maxTokens = getVibeMaxTokens(vibeMode, false);
 
       const makePayload = (opts: {
         reasoningEffort: "none" | "low" | null;
         includePenalties: boolean;
+        flattenSystem: boolean;
       }) => ({
         model: attempt.model,
-        messages: apiMessages,
+        messages: opts.flattenSystem ? flattenSystemMessages(apiMessages) : apiMessages,
         temperature,
         top_p: topP,
         max_tokens: maxTokens,
@@ -461,33 +557,41 @@ export async function POST(req: NextRequest) {
 
       let reasoningEffort = minimalEffort;
       let includePenalties = true;
+      let flattenSystem = false;
 
       try {
         let upstream = await fetch(attempt.url, {
           method: "POST",
           headers,
-          body: JSON.stringify(makePayload({ reasoningEffort, includePenalties })),
+          body: JSON.stringify(makePayload({ reasoningEffort, includePenalties, flattenSystem })),
           signal: req.signal,
         });
 
-        // Gracefully strip unsupported optional params and retry once
+        // Gracefully strip unsupported optional params / mid-history system roles and retry once
         if (!upstream.ok && upstream.status === 400) {
           const probeText = await upstream.text().catch(() => "");
           const rejectsReasoning =
             Boolean(reasoningEffort) && /reasoning_effort/i.test(probeText);
           const rejectsPenalties =
             includePenalties && /(frequency_penalty|presence_penalty)/i.test(probeText);
+          const rejectsMidSystem =
+            !flattenSystem &&
+            apiMessages.slice(1).some((m) => m.role === "system") &&
+            /(system|role|alternat)/i.test(probeText);
 
-          if (rejectsReasoning || rejectsPenalties) {
+          if (rejectsReasoning || rejectsPenalties || rejectsMidSystem) {
             if (rejectsReasoning) {
               // If "none" was rejected, step cleanly to disabled (omitted)
               reasoningEffort = null;
             }
             if (rejectsPenalties) includePenalties = false;
+            if (rejectsMidSystem) flattenSystem = true;
             upstream = await fetch(attempt.url, {
               method: "POST",
               headers,
-              body: JSON.stringify(makePayload({ reasoningEffort, includePenalties })),
+              body: JSON.stringify(
+                makePayload({ reasoningEffort, includePenalties, flattenSystem })
+              ),
               signal: req.signal,
             });
           } else {

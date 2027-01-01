@@ -141,6 +141,8 @@ export interface AISettings {
   defaultVibeMode: VibeMode;
   defaultTemperature: number;
   streamingEnabled: boolean;
+  /** One-time migration marker so legacy saved "immersive" defaults upgrade to "chai" once. */
+  chaiDefaultApplied?: boolean;
 }
 
 export interface ModelOption {
