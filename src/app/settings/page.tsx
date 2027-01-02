@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -22,14 +23,34 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import type { AIProvider, BackupPayload, VibeMode } from "@/types";
+import type {
+  AIProvider,
+  BackupPayload,
+  ResponseLength,
+  StyleLanguage,
+  StylePronouns,
+  UserStyleProfile,
+  VibeMode,
+} from "@/types";
 import { MODEL_OPTIONS } from "@/data/seed";
 import { VIBE_CONFIGS } from "@/lib/promptBuilder";
+import {
+  createDefaultUserStyleProfile,
+  loadUserStyleProfile,
+  resetUserStyleProfile,
+} from "@/lib/styleStorage";
+import { applyUserStyleOverrides } from "@/lib/styleAnalyzer";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { hasLocalApiKey } from "@/lib/aiHeaders";
 import { useApp } from "@/context/AppContext";
 import { useToast } from "@/context/ToastContext";
+import { ResponseLengthToggle } from "@/components/ResponseLengthToggle";
 import { cn } from "@/lib/utils";
+
+const StyleProfileCard = dynamic(
+  () => import("@/components/StyleProfileCard").then((m) => m.StyleProfileCard),
+  { ssr: false }
+);
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -52,6 +73,46 @@ export default function SettingsPage() {
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
   const [showGroqKey, setShowGroqKey] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const styleAccountKey = authUser?.id || authUser?.email || "guest";
+  const [styleProfile, setStyleProfile] = useState<UserStyleProfile>(() =>
+    createDefaultUserStyleProfile()
+  );
+
+  useEffect(() => {
+    setStyleProfile(loadUserStyleProfile(styleAccountKey));
+  }, [styleAccountKey]);
+
+  const handleStyleLengthChange = (nextLength: ResponseLength) => {
+    const updated = applyUserStyleOverrides(
+      { preferredResponseLength: nextLength },
+      styleAccountKey
+    );
+    setStyleProfile(updated);
+    showToast(`Default response length set to ${nextLength}`, "success");
+  };
+
+  const handleToggleStyleEnabled = (enabled: boolean) => {
+    const updated = applyUserStyleOverrides({ userEnabled: enabled }, styleAccountKey);
+    setStyleProfile(updated);
+    showToast(enabled ? "Adaptive style memory enabled" : "Adaptive style memory paused", "info");
+  };
+
+  const handleOverrideLanguage = (language: StyleLanguage) => {
+    const updated = applyUserStyleOverrides({ language }, styleAccountKey);
+    setStyleProfile(updated);
+  };
+
+  const handleOverridePronouns = (pronouns: StylePronouns | "auto") => {
+    const updated = applyUserStyleOverrides({ pronouns }, styleAccountKey);
+    setStyleProfile(updated);
+  };
+
+  const handleResetStyleProfile = () => {
+    const fresh = resetUserStyleProfile(styleAccountKey, { preserveResponseLength: true });
+    setStyleProfile(fresh);
+    showToast("Style profile reset", "info");
+  };
 
   // Change Password form state
   const [showPasswordForm, setShowPasswordForm] = useState(false);
@@ -418,7 +479,30 @@ export default function SettingsPage() {
             />
           </div>
         </div>
+        {/* 3-Tier Response Length Preference */}
+        <div className="space-y-2 border-t border-white/8 pt-4">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label className="font-semibold text-zinc-200">
+              Response Length (Global Default)
+            </label>
+            <span className="text-[11px] text-zinc-500">Applies across all chats</span>
+          </div>
+          <ResponseLengthToggle
+            value={styleProfile.preferredResponseLength}
+            onChange={handleStyleLengthChange}
+          />
+        </div>
       </section>
+
+      {/* Adaptive Style Memory Control Panel (Lazy-loaded, zero-blur) */}
+      <StyleProfileCard
+        profile={styleProfile}
+        onToggleEnabled={handleToggleStyleEnabled}
+        onOverrideLanguage={handleOverrideLanguage}
+        onOverridePronouns={handleOverridePronouns}
+        onChangeLength={handleStyleLengthChange}
+        onReset={handleResetStyleProfile}
+      />
 
       {/* BYOK Keys Card */}
       <section className="space-y-4 rounded-3xl border border-white/8 bg-surface p-5 sm:p-6">

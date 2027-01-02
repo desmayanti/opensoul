@@ -1,6 +1,36 @@
+import type { ActiveSceneState } from "./memory";
+
 export type AIProvider = "openrouter" | "groq";
 
 export type VibeMode = "chai" | "short" | "immersive" | "detailed";
+
+export type {
+  ActiveSceneState,
+  AutonomousCharacterState,
+  CharacterMemoryRecord,
+  CharacterPromise,
+  MemoryConsolidationPatch,
+  RelationshipMemoryNote,
+  RelationshipMemoryRecord,
+  RelationshipNoteCategory,
+  ResponseLength,
+  RetrievedMemoryBundle,
+  RetrievedMemoryItem,
+  StoryMemoryEvent,
+  StyleAnalyzerMeta,
+  StyleAvgMessageLength,
+  StyleConversationStyle,
+  StyleLanguage,
+  StylePronouns,
+  StylePunctuationStyle,
+  StyleRoleplayStyle,
+  StyleTypingProfile,
+  StyleVocabulary,
+  UserMemoryStore,
+  UserStyleProfile,
+  WorldEntityCategory,
+  WorldMemoryEntity,
+} from "./memory";
 
 export type CharacterVisibility = "public" | "private" | "draft";
 
@@ -61,8 +91,16 @@ export interface Character {
   title: string;
   tagline: string;
   avatarUrl: string;
+  /** Backstory / lore (also acts as combined field for legacy characters). */
   storyBackground: string;
+  /** Opening greeting used as Voice & POV mirror anchor. */
   firstMessage: string;
+  /** Expanded 8-field identity (optional for backward compatibility). */
+  personality?: string;
+  speakingStyle?: string;
+  relationship?: string;
+  scenario?: string;
+  exampleDialogues?: string;
   tags: string[];
   joinedCharacterIds: string[];
   visibility: CharacterVisibility;
@@ -126,6 +164,9 @@ export interface ConversationSession {
   autoSummary?: string;
   memoryUpdatedAt?: string;
   lastSummaryUserCount?: number;
+  /** Structured active scene continuity state (synced every turn & on consolidation). */
+  activeScene?: ActiveSceneState;
+  lastConsolidationUserCount?: number;
   messages: ChatMessage[];
   createdAt: string;
   updatedAt: string;

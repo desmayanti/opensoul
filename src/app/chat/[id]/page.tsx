@@ -12,7 +12,19 @@ import {
   SlidersHorizontal,
   Square,
 } from "lucide-react";
-import type { Character, ChatMessage, ConversationSession } from "@/types";
+import type {
+  ActiveSceneState,
+  AutonomousCharacterState,
+  Character,
+  ChatMessage,
+  ConversationSession,
+  MemoryConsolidationPatch,
+  RelationshipMemoryRecord,
+  ResponseLength,
+  StoryMemoryEvent,
+  UserStyleProfile,
+  WorldMemoryEntity,
+} from "@/types";
 import { useApp } from "@/context/AppContext";
 import { useToast } from "@/context/ToastContext";
 import { Avatar } from "@/components/Avatar";
@@ -21,11 +33,51 @@ import { ChatMessageBubble } from "@/components/ChatMessageBubble";
 import { buildAIHeaders, hasLocalApiKey } from "@/lib/aiHeaders";
 import { copyToClipboard } from "@/lib/copyText";
 import {
+  RESPONSE_LENGTH_PRESETS,
   VIBE_CONFIGS,
   getPrimaryCharacterName,
   polishAiReply,
   replaceTemplateTokens,
 } from "@/lib/promptBuilder";
+import {
+  createDefaultUserStyleProfile,
+  loadUserStyleProfile,
+} from "@/lib/styleStorage";
+import {
+  analyzeAndUpdateUserStyle,
+  applyUserStyleOverrides,
+  refineUserStyleWithAI,
+} from "@/lib/styleAnalyzer";
+import {
+  applyMemoryConsolidationPatch,
+  loadRelationshipMemory,
+  loadStoryMemory,
+  loadUserMemory,
+  loadWorldMemory,
+  retrieveRelevantMemories,
+  saveRelationshipMemory,
+  saveStoryMemory,
+  saveWorldMemory,
+  seedCharacterMemoryFromCard,
+} from "@/lib/memoryEngine";
+import {
+  createDefaultActiveScene,
+  extractLastActionBeat,
+  loadActiveScene,
+  mergeScenePatch,
+  saveActiveScene,
+} from "@/lib/contextEngine";
+import {
+  REOPEN_GAP_MINUTES,
+  applyAutonomyPatch,
+  buildAutonomousReopenCue,
+  createDefaultAutonomousState,
+  formatElapsedGap,
+  getElapsedMinutes,
+  inferQuickAutonomyUpdate,
+  loadAutonomousState,
+  saveAutonomousState,
+} from "@/lib/autonomyEngine";
 import { stripThinkTags } from "@/lib/thinkFilter";
 import { getActiveMessageText, uid } from "@/lib/utils";
 
@@ -54,6 +106,7 @@ function ChatRoomInner() {
 
   const {
     isHydrated,
+    authUser,
     serverStatus,
     personas,
     settings,
@@ -67,6 +120,17 @@ function ChatRoomInner() {
     resetChat,
   } = useApp();
   const { showToast } = useToast();
+
+  const styleAccountKey = authUser?.id || authUser?.email || "guest";
+  const [styleProfile, setStyleProfile] = useState<UserStyleProfile>(() =>
+    createDefaultUserStyleProfile()
+  );
+  const styleProfileRef = useRef(styleProfile);
+  styleProfileRef.current = styleProfile;
+
+  useEffect(() => {
+    setStyleProfile(loadUserStyleProfile(styleAccountKey));
+  }, [styleAccountKey]);
 
   const [draftSession, setDraftSession] = useState<ConversationSession | null>(null);
   const [promotedSessionId, setPromotedSessionId] = useState<string | null>(null);
@@ -83,6 +147,25 @@ function ChatRoomInner() {
   const [failedRetryPending, setFailedRetryPending] = useState(false);
   const [activeModelLabel, setActiveModelLabel] = useState("");
   const isSendingRef = useRef(false);
+
+  // 5-Layer Memory, Active Scene & Autonomous Character state
+  const [storyEvents, setStoryEvents] = useState<StoryMemoryEvent[]>([]);
+  const [worldEntities, setWorldEntities] = useState<WorldMemoryEntity[]>([]);
+  const [relationship, setRelationship] = useState<RelationshipMemoryRecord>(() =>
+    loadRelationshipMemory("guest", "default")
+  );
+  const [activeScene, setActiveScene] = useState<ActiveSceneState>(() =>
+    createDefaultActiveScene()
+  );
+  const [autonomousState, setAutonomousState] = useState<AutonomousCharacterState>(() =>
+    createDefaultAutonomousState()
+  );
+  const [reopenGapMinutes, setReopenGapMinutes] = useState(0);
+  const [reopenDismissed, setReopenDismissed] = useState(false);
+  const activeSceneRef = useRef(activeScene);
+  activeSceneRef.current = activeScene;
+  const autonomousRef = useRef(autonomousState);
+  autonomousRef.current = autonomousState;
 
   // Single shared action menu + selectable text modal (zero per-bubble overhead)
   const [menuMessage, setMenuMessage] = useState<ChatMessage | null>(null);
@@ -181,11 +264,29 @@ function ChatRoomInner() {
   const persistedChatRef = useRef(persistedChat);
   persistedChatRef.current = persistedChat;
 
-  // Reset visible window when switching storylines
+  // Reset visible window & load 5-layer memory + scene + autonomous state when switching storylines
   const currentChatId = chat?.id;
+  const currentCharId = character?.id;
   useEffect(() => {
     setVisibleCount(MESSAGE_PAGE_SIZE);
-  }, [currentChatId]);
+    setReopenDismissed(false);
+    if (!currentChatId || !currentCharId) return;
+    setStoryEvents(loadStoryMemory(currentChatId));
+    setWorldEntities(loadWorldMemory(currentChatId));
+    setRelationship(
+      loadRelationshipMemory(styleAccountKey, currentCharId, characterRef.current?.relationship)
+    );
+    const loadedScene = chatRef.current?.activeScene ?? loadActiveScene(currentChatId);
+    setActiveScene(loadedScene);
+    activeSceneRef.current = loadedScene;
+    const loadedAuto = loadAutonomousState(styleAccountKey, currentCharId);
+    setAutonomousState(loadedAuto);
+    autonomousRef.current = loadedAuto;
+    const gap = !isDraftRef.current
+      ? getElapsedMinutes(loadedAuto.lastInteractionAt)
+      : 0;
+    setReopenGapMinutes(gap);
+  }, [currentChatId, currentCharId, styleAccountKey]);
 
   // Auto-scroll when messages arrive
   useEffect(() => {
@@ -267,7 +368,7 @@ function ChatRoomInner() {
       memoryRefreshInFlightRef.current = true;
       setIsRefreshingMemory(true);
       try {
-        const res = await fetch("/api/memory-summary", {
+        const res = await fetch("/api/memory-consolidate", {
           method: "POST",
           headers: buildAIHeaders(settingsRef.current, {
             provider: currentChat.providerOverride,
@@ -276,9 +377,17 @@ function ChatRoomInner() {
           body: JSON.stringify({
             characterName: currentChar.name,
             userName: personaRef.current?.name?.trim() || profile.displayName?.trim() || "User",
-            pinnedMemory: currentChat.pinnedMemory ?? "",
-            previousSummary: currentChat.autoSummary ?? "",
             messages: sourceMessages,
+            pinnedMemory: currentChat.pinnedMemory ?? "",
+            existingStory: loadStoryMemory(sessionId),
+            existingWorld: loadWorldMemory(sessionId),
+            existingRelationship: loadRelationshipMemory(
+              styleAccountKey,
+              currentChar.id,
+              currentChar.relationship
+            ),
+            existingScene: activeSceneRef.current,
+            existingAutonomy: autonomousRef.current,
           }),
         });
         if (!res.ok) {
@@ -287,31 +396,64 @@ function ChatRoomInner() {
         }
         const data = (await res.json()) as {
           ok?: boolean;
-          summary?: string;
+          patch?: MemoryConsolidationPatch;
           reason?: string;
         };
-        if (!data.ok || !data.summary) {
+        if (!data.ok || !data.patch) {
           if (!opts?.silent) {
             showToast(
               data.reason === "no-key"
-                ? "Add an API key in Settings to auto-summarize"
+                ? "Add an API key in Settings to consolidate memory"
                 : "Memory unchanged (rate-limited or empty)",
               "info"
             );
           }
           return;
         }
+
+        const consolidated = applyMemoryConsolidationPatch({
+          userId: styleAccountKey,
+          characterId: currentChar.id,
+          sessionId,
+          patch: data.patch,
+          defaultRelLabel: currentChar.relationship,
+        });
+        setStoryEvents(consolidated.storyEvents);
+        setWorldEntities(consolidated.worldEntities);
+        setRelationship(consolidated.relationshipMemory);
+
+        let nextScene = activeSceneRef.current;
+        if (data.patch.scenePatch) {
+          nextScene = saveActiveScene(
+            sessionId,
+            mergeScenePatch(activeSceneRef.current, data.patch.scenePatch)
+          );
+          activeSceneRef.current = nextScene;
+          setActiveScene(nextScene);
+        }
+
+        if (data.patch.autonomyPatch) {
+          const nextAuto = saveAutonomousState(
+            styleAccountKey,
+            currentChar.id,
+            applyAutonomyPatch(autonomousRef.current, data.patch.autonomyPatch)
+          );
+          autonomousRef.current = nextAuto;
+          setAutonomousState(nextAuto);
+        }
+
         const patch = {
-          autoSummary: data.summary,
           memoryUpdatedAt: new Date().toISOString(),
           lastSummaryUserCount: userCount,
+          lastConsolidationUserCount: userCount,
+          activeScene: nextScene,
         };
         if (isDraftRef.current) {
           setDraftSession((prev) => (prev ? { ...prev, ...patch } : prev));
         } else {
           updateChatSettings(sessionId, patch);
         }
-        if (!opts?.silent) showToast("Story memory refreshed", "success");
+        if (!opts?.silent) showToast("5-layer memory consolidated", "success");
       } catch {
         if (!opts?.silent) showToast("Could not refresh memory right now", "info");
       } finally {
@@ -319,7 +461,7 @@ function ChatRoomInner() {
         setIsRefreshingMemory(false);
       }
     },
-    [profile.displayName, showToast, updateChatSettings]
+    [profile.displayName, showToast, styleAccountKey, updateChatSettings]
   );
 
   const runCompletion = useCallback(
@@ -329,6 +471,7 @@ function ChatRoomInner() {
       targetAssistantMsgId?: string;
       appendVariant?: boolean;
       continueMode?: boolean;
+      autonomousReopenCue?: string;
     }) => {
       const currentChat = chatRef.current;
       const currentChar = characterRef.current;
@@ -391,6 +534,15 @@ function ChatRoomInner() {
       };
 
       try {
+        const retrievedMemories = retrieveRelevantMemories({
+          userId: styleAccountKey,
+          characterId: currentChar.id,
+          sessionId: opts.sessionId,
+          recentMessages: opts.historyMessages,
+        });
+        const userMem = loadUserMemory(styleAccountKey);
+        const charMem = seedCharacterMemoryFromCard(currentChar);
+
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: buildAIHeaders(settingsRef.current, {
@@ -403,6 +555,14 @@ function ChatRoomInner() {
             persona: personaRef.current,
             messages: opts.historyMessages,
             vibeMode: currentChat.vibeMode,
+            responseLength: styleProfileRef.current.preferredResponseLength,
+            userStyleProfile: styleProfileRef.current,
+            userPersistentFacts: userMem.persistentFacts,
+            characterMemory: charMem,
+            retrievedMemories,
+            activeScene: activeSceneRef.current,
+            autonomousState: autonomousRef.current,
+            autonomousReopenCue: opts.autonomousReopenCue,
             temperature: currentChat.temperature,
             continueMode: Boolean(opts.continueMode),
             pinnedMemory: currentChat.pinnedMemory ?? "",
@@ -504,9 +664,39 @@ function ChatRoomInner() {
             if (polished !== cleanedFinal) {
               applyText(polished);
             }
-            // Non-blocking Sticky Story Memory auto-summary every 6 user turns
+            // Synchronously persist last concrete action + interaction timestamp for cross-session continuity
+            const actionBeat = extractLastActionBeat(polished);
+            if (actionBeat) {
+              const nextScene = saveActiveScene(opts.sessionId, {
+                ...activeSceneRef.current,
+                lastCharacterAction: actionBeat,
+                activeSpeakers:
+                  activeSceneRef.current.activeSpeakers.length > 0
+                    ? activeSceneRef.current.activeSpeakers
+                    : [
+                        getPrimaryCharacterName(currentChar.name),
+                        personaRef.current?.name?.trim() || "You",
+                      ],
+              });
+              activeSceneRef.current = nextScene;
+              setActiveScene(nextScene);
+              if (!isDraftRef.current) {
+                updateChatSettings(opts.sessionId, { activeScene: nextScene });
+              }
+            }
+            const refreshedAuto = saveAutonomousState(styleAccountKey, currentChar.id, {
+              ...autonomousRef.current,
+              lastInteractionAt: new Date().toISOString(),
+            });
+            autonomousRef.current = refreshedAuto;
+            setAutonomousState(refreshedAuto);
+
+            // Non-blocking 5-layer memory consolidation every 6 user turns
             const userTurns = opts.historyMessages.filter((m) => m.role === "user").length;
-            const lastCount = currentChat.lastSummaryUserCount ?? 0;
+            const lastCount =
+              currentChat.lastConsolidationUserCount ??
+              currentChat.lastSummaryUserCount ??
+              0;
             if (!opts.appendVariant && userTurns >= 6 && userTurns - lastCount >= 6) {
               void refreshStoryMemory(opts.sessionId, {
                 silent: true,
@@ -537,7 +727,7 @@ function ChatRoomInner() {
         abortRef.current = null;
       }
     },
-    [refreshStoryMemory, setChatMessages, showToast]
+    [refreshStoryMemory, setChatMessages, showToast, styleAccountKey, updateChatSettings]
   );
 
   const handleCopyClean = useCallback(
@@ -747,6 +937,18 @@ function ChatRoomInner() {
     updateChatSettings(chat.id, patch);
   };
 
+  const handleResponseLengthChange = (nextLength: ResponseLength) => {
+    const updated = applyUserStyleOverrides(
+      { preferredResponseLength: nextLength },
+      styleAccountKey
+    );
+    styleProfileRef.current = updated;
+    setStyleProfile(updated);
+    const preset = RESPONSE_LENGTH_PRESETS[nextLength];
+    applyDrawerSettings({ temperature: preset.temperature });
+    showToast(`Length set to ${preset.label} (${preset.wordRange})`, "success");
+  };
+
   const handleStartNewStoryline = () => {
     abortRef.current?.abort();
     setIsStreaming(false);
@@ -804,6 +1006,22 @@ function ChatRoomInner() {
       textareaRef.current.style.height = "auto";
     }
 
+    // Instant, zero-API-cost global UserStyleProfile + quick Autonomous mood update
+    const { profile: updatedStyle, shouldRefineWithAI } = analyzeAndUpdateUserStyle(
+      trimmed,
+      styleAccountKey
+    );
+    styleProfileRef.current = updatedStyle;
+    setStyleProfile(updatedStyle);
+    const quickAuto = saveAutonomousState(
+      styleAccountKey,
+      character.id,
+      inferQuickAutonomyUpdate(autonomousRef.current, trimmed)
+    );
+    autonomousRef.current = quickAuto;
+    setAutonomousState(quickAuto);
+    setReopenDismissed(true);
+
     const now = new Date().toISOString();
     const userMsg: ChatMessage = {
       id: uid("msg"),
@@ -848,6 +1066,28 @@ function ChatRoomInner() {
       }
 
       await runCompletion({ sessionId, historyMessages: nextHistory });
+
+      // Optional non-blocking background AI style refinement every ~8 user messages
+      if (shouldRefineWithAI) {
+        const recentUserSamples = nextHistory
+          .filter((m) => m.role === "user")
+          .map((m) => m.content)
+          .slice(-8);
+        void refineUserStyleWithAI({
+          accountKey: styleAccountKey,
+          profile: updatedStyle,
+          recentUserMessages: recentUserSamples,
+          headers: buildAIHeaders(settingsRef.current, {
+            provider: chatRef.current?.providerOverride,
+            model: chatRef.current?.modelOverride,
+          }),
+        }).then((refined) => {
+          if (refined) {
+            styleProfileRef.current = refined;
+            setStyleProfile(refined);
+          }
+        });
+      }
     } finally {
       isSendingRef.current = false;
     }
@@ -865,6 +1105,36 @@ function ChatRoomInner() {
       const sessionId = ensureSessionCommitted();
       if (!sessionId) return;
       await runCompletion({ sessionId, historyMessages: history });
+    } finally {
+      isSendingRef.current = false;
+    }
+  };
+
+  const handleAutonomousSpeakFirst = async () => {
+    if (isStreamingRef.current || isSendingRef.current) return;
+    isSendingRef.current = true;
+    setReopenDismissed(true);
+    setFailedRetryPending(false);
+    try {
+      const history = chat.messages.map((m) => ({
+        role: m.role,
+        content: getActiveMessageText(m),
+      }));
+      const sessionId = ensureSessionCommitted();
+      if (!sessionId) return;
+      const reopenCue = buildAutonomousReopenCue({
+        charName: characterShortName,
+        userName: activeUserName,
+        elapsedMinutes: Math.max(REOPEN_GAP_MINUTES, reopenGapMinutes),
+        state: autonomousRef.current,
+        scene: activeSceneRef.current,
+      });
+      await runCompletion({
+        sessionId,
+        historyMessages: history,
+        continueMode: true,
+        autonomousReopenCue: reopenCue,
+      });
     } finally {
       isSendingRef.current = false;
     }
@@ -1042,6 +1312,9 @@ function ChatRoomInner() {
                   Live
                 </span>
               )}
+              <span className="hidden max-w-44 truncate rounded-full border border-white/10 bg-white/4 px-1.5 py-px text-[9.5px] text-zinc-300 md:inline">
+                {autonomousState.currentMood} · {autonomousState.currentActivity}
+              </span>
             </div>
           </div>
         </div>
@@ -1056,6 +1329,38 @@ function ChatRoomInner() {
           <span className="hidden sm:inline">Scene</span>
         </button>
       </header>
+
+      {/* Autonomous Reopen Check-In Chip (only after noticeable gap, zero auto-spam) */}
+      {!isDraft &&
+        !reopenDismissed &&
+        !isStreaming &&
+        hasAnyKey &&
+        reopenGapMinutes >= REOPEN_GAP_MINUTES && (
+          <div className="relative z-20 mx-auto mt-2 flex w-[calc(100%-1.5rem)] max-w-3xl items-center justify-between gap-2 rounded-2xl border border-accent-border/45 bg-surface-elevated px-3.5 py-2 text-[11.5px] text-zinc-200">
+            <span className="min-w-0 truncate">
+              ~{formatElapsedGap(reopenGapMinutes)} away · {characterShortName} is{" "}
+              <strong className="text-[#EFE0E0]">{autonomousState.currentMood}</strong>{" "}
+              ({autonomousState.currentActivity})
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleAutonomousSpeakFirst()}
+                className="rounded-full border border-accent/60 bg-accent-burgundy/65 px-2.5 py-1 text-[10.5px] font-semibold text-slate-50 transition hover:bg-accent-primary"
+              >
+                Let {characterShortName.split(" ")[0]} speak first
+              </button>
+              <button
+                type="button"
+                onClick={() => setReopenDismissed(true)}
+                aria-label="Dismiss check-in"
+                className="rounded-full px-1.5 py-0.5 text-zinc-400 hover:text-white"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Honest Inline Notice ONLY when neither local BYOK key nor server key exists */}
       {showMissingKeyBanner && (
@@ -1248,6 +1553,27 @@ function ChatRoomInner() {
               : "Server key active · OpenRouter"
             : "")
         }
+        styleProfile={styleProfile}
+        onChangeResponseLength={handleResponseLengthChange}
+        storyEvents={storyEvents}
+        worldEntities={worldEntities}
+        relationship={relationship}
+        activeScene={activeScene}
+        autonomousState={autonomousState}
+        onUpdateStory={(next) => setStoryEvents(saveStoryMemory(chat.id, next))}
+        onUpdateWorld={(next) => setWorldEntities(saveWorldMemory(chat.id, next))}
+        onUpdateRelationship={(next) => setRelationship(saveRelationshipMemory(next))}
+        onUpdateScene={(next) => {
+          const saved = saveActiveScene(chat.id, next);
+          activeSceneRef.current = saved;
+          setActiveScene(saved);
+          if (!isDraft) updateChatSettings(chat.id, { activeScene: saved });
+        }}
+        onUpdateAutonomy={(next) => {
+          const saved = saveAutonomousState(styleAccountKey, character.id, next);
+          autonomousRef.current = saved;
+          setAutonomousState(saved);
+        }}
         isRefreshingMemory={isRefreshingMemory}
         onRefreshMemory={() => {
           void refreshStoryMemory(chat.id, { silent: false });

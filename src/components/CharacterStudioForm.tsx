@@ -44,6 +44,11 @@ export function CharacterStudioForm({ editCharacterId }: CharacterStudioFormProp
   const [title, setTitle] = useState("");
   const [tagline, setTagline] = useState("");
   const [storyBackground, setStoryBackground] = useState("");
+  const [personality, setPersonality] = useState("");
+  const [speakingStyle, setSpeakingStyle] = useState("");
+  const [relationship, setRelationship] = useState("");
+  const [scenario, setScenario] = useState("");
+  const [exampleDialogues, setExampleDialogues] = useState("");
   const [firstMessage, setFirstMessage] = useState("");
   const [tags, setTags] = useState<string[]>(["slow-burn"]);
   const [customTag, setCustomTag] = useState("");
@@ -62,6 +67,11 @@ export function CharacterStudioForm({ editCharacterId }: CharacterStudioFormProp
     setTitle(existing.title);
     setTagline(existing.tagline);
     setStoryBackground(existing.storyBackground);
+    setPersonality(existing.personality ?? "");
+    setSpeakingStyle(existing.speakingStyle ?? "");
+    setRelationship(existing.relationship ?? "");
+    setScenario(existing.scenario ?? "");
+    setExampleDialogues(existing.exampleDialogues ?? "");
     setFirstMessage(existing.firstMessage);
     setTags(existing.tags);
     setJoinedIds(existing.joinedCharacterIds);
@@ -142,6 +152,11 @@ export function CharacterStudioForm({ editCharacterId }: CharacterStudioFormProp
       if (data.title) setTitle(String(data.title).slice(0, 60));
       if (data.tagline) setTagline(String(data.tagline).slice(0, 100));
       if (data.storyBackground) setStoryBackground(String(data.storyBackground).slice(0, 5000));
+      if (data.personality) setPersonality(String(data.personality).slice(0, 2000));
+      if (data.speakingStyle) setSpeakingStyle(String(data.speakingStyle).slice(0, 1500));
+      if (data.relationship) setRelationship(String(data.relationship).slice(0, 1000));
+      if (data.scenario) setScenario(String(data.scenario).slice(0, 1500));
+      if (data.exampleDialogues) setExampleDialogues(String(data.exampleDialogues).slice(0, 2500));
       if (data.firstMessage) setFirstMessage(String(data.firstMessage).slice(0, 5000));
       if (Array.isArray(data.suggestedTags) && data.suggestedTags.length > 0) {
         setTags(data.suggestedTags.slice(0, 8));
@@ -192,6 +207,13 @@ export function CharacterStudioForm({ editCharacterId }: CharacterStudioFormProp
         avatarUrl.trim() ||
         buildPollinationsUrl(`${name.trim()} ${tags.join(" ")}`, 42),
       storyBackground: storyBackground.trim().slice(0, 5000),
+      ...(personality.trim() ? { personality: personality.trim().slice(0, 2000) } : {}),
+      ...(speakingStyle.trim() ? { speakingStyle: speakingStyle.trim().slice(0, 1500) } : {}),
+      ...(relationship.trim() ? { relationship: relationship.trim().slice(0, 1000) } : {}),
+      ...(scenario.trim() ? { scenario: scenario.trim().slice(0, 1500) } : {}),
+      ...(exampleDialogues.trim()
+        ? { exampleDialogues: exampleDialogues.trim().slice(0, 2500) }
+        : {}),
       firstMessage: firstMessage.trim().slice(0, 5000),
       tags: tags.length > 0 ? tags : ["drama"],
       joinedCharacterIds: joinedIds,
@@ -548,22 +570,115 @@ export function CharacterStudioForm({ editCharacterId }: CharacterStudioFormProp
               )}
             </div>
 
+            {/* Personality */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <label className="font-semibold text-zinc-300">
+                  Personality
+                </label>
+                <span className="text-zinc-500">{personality.length}/2000</span>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={2000}
+                value={personality}
+                onChange={(e) => setPersonality(e.target.value)}
+                placeholder="Core traits, flaws, emotional triggers, contradictions..."
+                className="w-full resize-y rounded-2xl border border-white/10 bg-surface px-4 py-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 outline-none focus:border-accent/60"
+              />
+            </div>
+
             {/* Story Background */}
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <label className="font-semibold text-zinc-300">
-                  Story Background & Personality *
+                  Background & Lore *
                 </label>
                 <span className="text-zinc-500">{storyBackground.length}/5000</span>
               </div>
               <textarea
-                rows={7}
+                rows={5}
                 maxLength={5000}
                 value={storyBackground}
                 onChange={(e) => setStoryBackground(e.target.value)}
-                placeholder="Describe personality quirks, speech rhythm, backstory, and the scene setup. Tip: use {{user}} to refer to the player persona."
+                placeholder="Backstory, history, and world details. Tip: use {{user}} to refer to the player persona."
                 className="w-full resize-y rounded-2xl border border-white/10 bg-surface px-4 py-3 text-sm leading-relaxed text-white placeholder-zinc-500 outline-none focus:border-accent/60"
               />
+            </div>
+
+            {/* Speaking Style (Cara Bicara) & Relationship */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <label className="font-semibold text-zinc-300">
+                    Speaking Style (Cara Bicara)
+                  </label>
+                  <span className="text-zinc-500">{speakingStyle.length}/1500</span>
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={1500}
+                  value={speakingStyle}
+                  onChange={(e) => setSpeakingStyle(e.target.value)}
+                  placeholder="Tone, slang, sentence length, quirks, ALL CAPS bursts, POV..."
+                  className="w-full resize-y rounded-2xl border border-white/10 bg-surface px-4 py-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 outline-none focus:border-accent/60"
+                />
+              </div>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <label className="font-semibold text-zinc-300">
+                    Relationship (Relasi dgn User)
+                  </label>
+                  <span className="text-zinc-500">{relationship.length}/1000</span>
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={1000}
+                  value={relationship}
+                  onChange={(e) => setRelationship(e.target.value)}
+                  placeholder="e.g. Married 8 years, estranged rivals, childhood best friends..."
+                  className="w-full resize-y rounded-2xl border border-white/10 bg-surface px-4 py-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 outline-none focus:border-accent/60"
+                />
+              </div>
+            </div>
+
+            {/* Starting Scenario */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <label className="font-semibold text-zinc-300">
+                  Starting Scenario (Skenario Awal)
+                </label>
+                <span className="text-zinc-500">{scenario.length}/1500</span>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={1500}
+                value={scenario}
+                onChange={(e) => setScenario(e.target.value)}
+                placeholder="Where both characters start right now, what just happened, and the immediate tension..."
+                className="w-full resize-y rounded-2xl border border-white/10 bg-surface px-4 py-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 outline-none focus:border-accent/60"
+              />
+            </div>
+
+            {/* Example Dialogues */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <label className="font-semibold text-zinc-300">
+                  Example Dialogues (Contoh Dialog)
+                </label>
+                <span className="text-zinc-500">{exampleDialogues.length}/2500</span>
+              </div>
+              <textarea
+                rows={4}
+                maxLength={2500}
+                value={exampleDialogues}
+                onChange={(e) => setExampleDialogues(e.target.value)}
+                placeholder='*Action.* "Authentic sample line showing exact voice, slang, and punctuation!"'
+                className="w-full resize-y rounded-2xl border border-white/10 bg-surface px-4 py-2.5 text-sm leading-relaxed text-white placeholder-zinc-500 outline-none focus:border-accent/60"
+              />
+              <p className="mt-1 text-[11px] text-zinc-500">
+                Preserves this character&apos;s unique voice even as OpenSoul adapts to your rhythm.
+              </p>
             </div>
 
             {/* First Message */}

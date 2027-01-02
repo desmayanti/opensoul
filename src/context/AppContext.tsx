@@ -585,6 +585,8 @@ interface AppContextValue {
         | "autoSummary"
         | "memoryUpdatedAt"
         | "lastSummaryUserCount"
+        | "activeScene"
+        | "lastConsolidationUserCount"
       >
     >
   ) => void;
@@ -1793,6 +1795,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | "autoSummary"
           | "memoryUpdatedAt"
           | "lastSummaryUserCount"
+          | "activeScene"
+          | "lastConsolidationUserCount"
         >
       >
     ) => {

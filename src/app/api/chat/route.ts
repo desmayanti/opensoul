@@ -1,13 +1,25 @@
 import { NextRequest } from "next/server";
-import type { AIProvider, Character, UserPersona, VibeMode } from "@/types";
+import type {
+  ActiveSceneState,
+  AIProvider,
+  AutonomousCharacterState,
+  Character,
+  CharacterMemoryRecord,
+  ResponseLength,
+  RetrievedMemoryBundle,
+  UserPersona,
+  UserStyleProfile,
+  VibeMode,
+} from "@/types";
 import {
+  RESPONSE_LENGTH_PRESETS,
   buildRoleplaySystemPrompt,
   detectFirstMessagePov,
   extractMentionedNames,
   getPrimaryCharacterName,
-  getVibeMaxTokens,
   replaceTemplateTokens,
 } from "@/lib/promptBuilder";
+import { isValidResponseLength, sanitizeUserStyleProfile } from "@/lib/styleStorage";
 import {
   AI_HEADER_KEY,
   AI_HEADER_MODEL,
@@ -35,6 +47,14 @@ interface ChatRequestBody {
   persona?: UserPersona | null;
   messages: IncomingMessage[];
   vibeMode?: VibeMode;
+  responseLength?: ResponseLength;
+  userStyleProfile?: UserStyleProfile | null;
+  userPersistentFacts?: string[];
+  characterMemory?: CharacterMemoryRecord | null;
+  retrievedMemories?: RetrievedMemoryBundle | null;
+  activeScene?: ActiveSceneState | null;
+  autonomousState?: AutonomousCharacterState | null;
+  autonomousReopenCue?: string;
   temperature?: number;
   continueMode?: boolean;
   pinnedMemory?: string;
@@ -84,7 +104,8 @@ function detectThirdPersonPronoun(character: Character): "He" | "She" {
 
 function buildChaiFewShotMessages(
   pov: "first" | "third" | "unknown",
-  thirdPronoun: "He" | "She"
+  thirdPronoun: "He" | "She",
+  wordRange: string
 ): ApiMessage[] {
   const isFirst = pov === "first";
   const subj = thirdPronoun;
@@ -112,13 +133,16 @@ function buildChaiFewShotMessages(
     },
     {
       role: "system",
-      content:
-        "[END STYLE EXAMPLES — Real conversation starts next. Match ONLY the lively 45-85 word rhythm, contractions, and emotion-matched typography—ignore example plot content.]",
+      content: `[END STYLE EXAMPLES — Real conversation starts next. Match ONLY the lively ${wordRange} rhythm, contractions, and emotion-matched typography—ignore example plot content.]`,
     },
   ];
 }
 
-function buildMoodEnergyHint(lastUserMsg: string, isChai: boolean): {
+function buildMoodEnergyHint(
+  lastUserMsg: string,
+  isChai: boolean,
+  wordRange: string
+): {
   hint: string;
   isIntense: boolean;
 } {
@@ -145,32 +169,32 @@ function buildMoodEnergyHint(lastUserMsg: string, isChai: boolean): {
   if (isYelling && happyKeywords && !angryKeywords) {
     return {
       isIntense: true,
-      hint: "SCENE IS SUPER EXCITED/HAPPY/LOVING. Match with bubbly cheerful energy, stretched vowels & enthusiastic caps (LOVEEE, SOO HAPPYYY, YESS / SENENGGG BANGETTT), playful bounce, 45-85 words! Do NOT flatten expressive spelling.",
+      hint: `SCENE IS SUPER EXCITED/HAPPY/LOVING. Match with bubbly cheerful energy, stretched vowels & enthusiastic caps (LOVEEE, SOO HAPPYYY, YESS / SENENGGG BANGETTT), playful bounce, ${wordRange}! Do NOT flatten expressive spelling.`,
     };
   }
   if (isYelling || angryKeywords) {
     return {
       isIntense: true,
-      hint: "USER IS YELLING/ANGRY/INTENSE. React immediately with raw emotion, ALL CAPS shouts, harsh punctuation (!!, ?!), fast spoken slang, 45-85 words MAX (3-5 punchy lines). NO calm poetic descriptions.",
+      hint: `USER IS YELLING/ANGRY/INTENSE. React immediately with raw emotion, ALL CAPS shouts, harsh punctuation (!!, ?!), fast spoken slang, ${wordRange}. NO calm poetic descriptions.`,
     };
   }
   if (sadKeywords) {
     return {
       isIntense: true,
-      hint: "SCENE IS SAD/HURT/VULNERABLE. Use softer lowercase bursts, shaky stuttering hyphens (y-you, I-I / k-kamu), gentle drawn-out vowels, trailing .. or ..., and raw cracking emotion (45-85 words). Do NOT flatten expressive spelling.",
+      hint: `SCENE IS SAD/HURT/VULNERABLE. Use softer lowercase bursts, shaky stuttering hyphens (y-you, I-I / k-kamu), gentle drawn-out vowels, trailing .. or ..., and raw cracking emotion (${wordRange}). Do NOT flatten expressive spelling.`,
     };
   }
   if (happyKeywords) {
     return {
       isIntense: false,
-      hint: "SCENE IS HAPPY/WARM/AFFECTIONATE. Match with cheerful playful energy, stretched vowels and enthusiastic caps when natural (LOVEEE, SOO HAPPYYY / SENENGGG BANGETTT), 45-85 lively words. Do NOT flatten expressive spelling.",
+      hint: `SCENE IS HAPPY/WARM/AFFECTIONATE. Match with cheerful playful energy, stretched vowels and enthusiastic caps when natural (LOVEEE, SOO HAPPYYY / SENENGGG BANGETTT), ${wordRange}. Do NOT flatten expressive spelling.`,
     };
   }
   return {
     isIntense: false,
     hint: isChai
-      ? "Target 45-85 words (3-5 lively sentences): expressive dialogue (~70%) + crisp actions. Use natural contractions, slang, and emotion-matched typography (ALL CAPS when loud, stuttering/lowercase/.. when hurt, stretched vowels when hyped). React directly to the user's exact words."
-      : "React directly to the user's exact words with natural contractions and emotion-matched typography.",
+      ? `Target ${wordRange}: expressive dialogue + crisp actions matching the chosen length. Use natural contractions, slang, and emotion-matched typography (ALL CAPS when loud, stuttering/lowercase/.. when hurt, stretched vowels when hyped). React directly to the user's exact words.`
+      : `Target ${wordRange}: react directly to the user's exact words with natural contractions and emotion-matched typography.`,
   };
 }
 
@@ -446,15 +470,22 @@ export async function POST(req: NextRequest) {
         : "chai";
 
     const isChai = vibeMode === "chai";
-    const defaultTemp = isChai ? 1.0 : 0.88;
+    const sanitizedStyleProfile = body.userStyleProfile
+      ? sanitizeUserStyleProfile(body.userStyleProfile)
+      : null;
+    const responseLength: ResponseLength = isValidResponseLength(body.responseLength)
+      ? body.responseLength
+      : sanitizedStyleProfile?.preferredResponseLength ?? "balanced";
+    const lengthPreset = RESPONSE_LENGTH_PRESETS[responseLength];
+
     const parsedTemp = Number(body.temperature);
     const temperature = Math.max(
       0.1,
-      Math.min(1.5, Number.isFinite(parsedTemp) ? parsedTemp : defaultTemp)
+      Math.min(1.5, Number.isFinite(parsedTemp) ? parsedTemp : lengthPreset.temperature)
     );
-    const topP = isChai ? 0.95 : 0.92;
-    const freqPenalty = isChai ? 0.45 : 0.35;
-    const presPenalty = isChai ? 0.35 : 0.25;
+    const topP = lengthPreset.topP;
+    const freqPenalty = lengthPreset.frequencyPenalty;
+    const presPenalty = lengthPreset.presencePenalty;
     const continueMode = Boolean(body.continueMode);
 
     const allCleanMessages = (body.messages ?? [])
@@ -486,13 +517,26 @@ export async function POST(req: NextRequest) {
       !continueMode && lastHistoryMsg?.role === "user"
         ? lastHistoryMsg.content
         : "";
-    const { hint: energyHint, isIntense } = buildMoodEnergyHint(lastUserMsg, isChai);
+    const { hint: energyHint, isIntense } = buildMoodEnergyHint(
+      lastUserMsg,
+      isChai,
+      lengthPreset.wordRange
+    );
 
     const systemPrompt = buildRoleplaySystemPrompt({
       character: body.character,
       joinedCharacters: body.joinedCharacters ?? [],
       persona: body.persona ?? null,
       vibeMode,
+      responseLength,
+      userStyleProfile: sanitizedStyleProfile,
+      userPersistentFacts: Array.isArray(body.userPersistentFacts)
+        ? body.userPersistentFacts.filter((s): s is string => typeof s === "string").slice(0, 12)
+        : [],
+      characterMemory: body.characterMemory ?? null,
+      retrievedMemories: body.retrievedMemories ?? null,
+      activeScene: body.activeScene ?? null,
+      autonomousState: body.autonomousState ?? null,
       continueMode,
       latestUserMessage: lastUserMsg || undefined,
       pinnedMemory: typeof body.pinnedMemory === "string" ? body.pinnedMemory : undefined,
@@ -500,19 +544,38 @@ export async function POST(req: NextRequest) {
       recentMentionedNames,
     });
 
+    // Anti-Question-Ending check on previous assistant message
+    const prevAssistantMsg = [...sanitizedHistory]
+      .reverse()
+      .find((m) => m.role === "assistant");
+    const prevEndedWithQuestion = Boolean(
+      prevAssistantMsg && /\?["”’)\s*]*$/.test(prevAssistantMsg.content.trim())
+    );
+    const antiQuestionNudge = prevEndedWithQuestion
+      ? " Anti-question rule: your previous reply ended with a question — end THIS turn with a concrete action beat, statement, or reaction instead (do NOT end with '?')."
+      : "";
+
     const apiMessages: ApiMessage[] = [
       { role: "system", content: systemPrompt },
-      ...(isChai ? buildChaiFewShotMessages(detectedPov, thirdPronoun) : []),
+      ...(isChai
+        ? buildChaiFewShotMessages(detectedPov, thirdPronoun, lengthPreset.wordRange)
+        : []),
     ];
 
     if (continueMode) {
       apiMessages.push(...sanitizedHistory);
-      if (isChai) {
-        apiMessages.push({ role: "system", content: energyHint });
+      if (isChai || prevEndedWithQuestion) {
+        apiMessages.push({
+          role: "system",
+          content: `${energyHint}${antiQuestionNudge}`,
+        });
       }
       apiMessages.push({
         role: "user",
-        content: `(Continue right off your last beat as ${charShortName} with one immediate reaction and natural spoken line. Do not speak or act for ${userName}.)`,
+        content:
+          typeof body.autonomousReopenCue === "string" && body.autonomousReopenCue.trim()
+            ? body.autonomousReopenCue.trim().slice(0, 500)
+            : `(Continue right off your last beat as ${charShortName} with one immediate reaction and natural spoken line. Do not speak or act for ${userName}.)`,
       });
     } else if (sanitizedHistory.length === 0) {
       if (isChai) {
@@ -523,10 +586,13 @@ export async function POST(req: NextRequest) {
         content: `(Begin the scene right in character with a quick visual beat and punchy spoken line.)`,
       });
     } else if (lastHistoryMsg?.role === "user") {
-      // Insert energyHint right before the final user message for maximum obedience
+      // Insert energyHint (+ anti-question nudge) right before the final user message
       apiMessages.push(...sanitizedHistory.slice(0, -1));
-      if (isChai || isIntense) {
-        apiMessages.push({ role: "system", content: energyHint });
+      if (isChai || isIntense || prevEndedWithQuestion) {
+        apiMessages.push({
+          role: "system",
+          content: `${energyHint}${antiQuestionNudge}`,
+        });
       }
       apiMessages.push(lastHistoryMsg);
     } else {
@@ -582,8 +648,8 @@ export async function POST(req: NextRequest) {
       }
 
       const minimalEffort = getGroqMinimalReasoningEffort(attempt.provider, attempt.model);
-      // Sweet-spot output caps (240 for Chai, 220-290 for other vibes)
-      const maxTokens = getVibeMaxTokens(vibeMode, false);
+      // 3-tier response length caps (140 Short / 220 Balanced / 340 Detailed)
+      const maxTokens = lengthPreset.maxTokens;
 
       const makePayload = (opts: {
         reasoningEffort: "none" | "low" | null;

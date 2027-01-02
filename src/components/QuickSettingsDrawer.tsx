@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   Brain,
@@ -15,12 +16,30 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import type { AIProvider, ChatThread, VibeMode } from "@/types";
+import type {
+  ActiveSceneState,
+  AIProvider,
+  AutonomousCharacterState,
+  ChatThread,
+  RelationshipMemoryRecord,
+  ResponseLength,
+  StoryMemoryEvent,
+  UserStyleProfile,
+  VibeMode,
+  WorldMemoryEntity,
+} from "@/types";
 import { MODEL_OPTIONS } from "@/data/seed";
 import { VIBE_CONFIGS } from "@/lib/promptBuilder";
+import { getConfidenceLabel } from "@/lib/styleAnalyzer";
 import { useApp } from "@/context/AppContext";
 import { Avatar } from "@/components/Avatar";
+import { ResponseLengthToggle } from "@/components/ResponseLengthToggle";
 import { cn } from "@/lib/utils";
+
+const MemoryInspector = dynamic(
+  () => import("@/components/MemoryInspector").then((m) => m.MemoryInspector),
+  { ssr: false }
+);
 
 type ChatSettingsPatch = Partial<
   Pick<
@@ -35,6 +54,8 @@ type ChatSettingsPatch = Partial<
     | "autoSummary"
     | "memoryUpdatedAt"
     | "lastSummaryUserCount"
+    | "activeScene"
+    | "lastConsolidationUserCount"
   >
 >;
 
@@ -45,6 +66,18 @@ interface QuickSettingsDrawerProps {
   isDraft?: boolean;
   lastModeLabel: "live" | "demo" | null;
   activeModelLabel: string;
+  styleProfile?: UserStyleProfile | null;
+  onChangeResponseLength?: (next: ResponseLength) => void;
+  storyEvents?: StoryMemoryEvent[];
+  worldEntities?: WorldMemoryEntity[];
+  relationship?: RelationshipMemoryRecord;
+  activeScene?: ActiveSceneState;
+  autonomousState?: AutonomousCharacterState;
+  onUpdateStory?: (next: StoryMemoryEvent[]) => void;
+  onUpdateWorld?: (next: WorldMemoryEntity[]) => void;
+  onUpdateRelationship?: (next: RelationshipMemoryRecord) => void;
+  onUpdateScene?: (next: ActiveSceneState) => void;
+  onUpdateAutonomy?: (next: AutonomousCharacterState) => void;
   isRefreshingMemory?: boolean;
   onRefreshMemory?: () => void;
   onUpdateSettings?: (patch: ChatSettingsPatch) => void;
@@ -59,6 +92,18 @@ export function QuickSettingsDrawer({
   isDraft = false,
   lastModeLabel,
   activeModelLabel,
+  styleProfile,
+  onChangeResponseLength,
+  storyEvents,
+  worldEntities,
+  relationship,
+  activeScene,
+  autonomousState,
+  onUpdateStory,
+  onUpdateWorld,
+  onUpdateRelationship,
+  onUpdateScene,
+  onUpdateAutonomy,
   isRefreshingMemory = false,
   onRefreshMemory,
   onUpdateSettings,
@@ -147,7 +192,52 @@ export function QuickSettingsDrawer({
             <p className="mt-1 truncate text-[11px] text-zinc-400">
               {activeModelLabel || `${selectedProvider} · ${selectedModel}`}
             </p>
+            {autonomousState && (
+              <p className="mt-1.5 truncate rounded-lg border border-white/8 bg-surface px-2.5 py-1 text-[10.5px] text-zinc-300">
+                Mood: <strong className="text-[#EFE0E0]">{autonomousState.currentMood}</strong> · {autonomousState.currentActivity}
+              </p>
+            )}
           </div>
+
+          {/* 3-Tier Response Length Selector */}
+          {onChangeResponseLength && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Response Length
+                </label>
+                <span className="text-[10.5px] text-zinc-500">Global default</span>
+              </div>
+              <ResponseLengthToggle
+                value={styleProfile?.preferredResponseLength ?? "balanced"}
+                onChange={onChangeResponseLength}
+                compact
+              />
+            </div>
+          )}
+
+          {/* Adaptive Style Memory Quick Preview */}
+          {styleProfile && (
+            <Link
+              href="/settings#style-memory"
+              onClick={onClose}
+              className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-surface-elevated px-3.5 py-2.5 text-left transition hover:border-accent/50"
+            >
+              <div className="min-w-0">
+                <span className="block text-[11px] font-semibold text-slate-50">
+                  Adaptive Style Memory
+                </span>
+                <span className="block truncate text-[10.5px] text-zinc-400">
+                  {styleProfile.userEnabled
+                    ? `${styleProfile.language === "unknown" ? "Auto" : styleProfile.language} · ${styleProfile.pronouns} · ${getConfidenceLabel(styleProfile.adaptationConfidence)} (${styleProfile.sampleCount})`
+                    : "Paused · tap to manage in Settings"}
+                </span>
+              </div>
+              <span className="shrink-0 rounded-full border border-white/10 bg-surface px-2 py-0.5 text-[10px] font-semibold text-[#E2B8B8]">
+                Manage
+              </span>
+            </Link>
+          )}
 
           {/* 1-Tap Vibe Switcher */}
           <div className="space-y-2">
@@ -241,7 +331,7 @@ export function QuickSettingsDrawer({
                 )}
               </div>
               <textarea
-                rows={3}
+                rows={2}
                 maxLength={1200}
                 value={chat.autoSummary ?? ""}
                 onChange={(e) => applySetting({ autoSummary: e.target.value })}
@@ -249,6 +339,30 @@ export function QuickSettingsDrawer({
                 className="w-full resize-y rounded-xl border border-white/10 bg-surface px-3 py-2 text-xs leading-relaxed text-zinc-200 placeholder-zinc-500 outline-none focus:border-accent"
               />
             </div>
+
+            {storyEvents &&
+              worldEntities &&
+              relationship &&
+              activeScene &&
+              autonomousState &&
+              onUpdateStory &&
+              onUpdateWorld &&
+              onUpdateRelationship &&
+              onUpdateScene &&
+              onUpdateAutonomy && (
+                <MemoryInspector
+                  storyEvents={storyEvents}
+                  worldEntities={worldEntities}
+                  relationship={relationship}
+                  scene={activeScene}
+                  autonomy={autonomousState}
+                  onUpdateStory={onUpdateStory}
+                  onUpdateWorld={onUpdateWorld}
+                  onUpdateRelationship={onUpdateRelationship}
+                  onUpdateScene={onUpdateScene}
+                  onUpdateAutonomy={onUpdateAutonomy}
+                />
+              )}
           </div>
 
           {/* User Persona Switcher */}

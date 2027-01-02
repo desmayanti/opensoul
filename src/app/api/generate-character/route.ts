@@ -103,8 +103,13 @@ Given a 1-sentence premise and optional tags, output ONLY valid JSON (no markdow
   "name": "Full character name (max 40 chars)",
   "title": "Punchy SeaSoul-style story hook title (max 60 chars)",
   "tagline": "Short atmospheric card tagline (max 80 chars)",
-  "storyBackground": "Rich character backstory, personality quirks, voice/speech rhythm, emotional core, and current scenario involving {{user}}. Use vivid, natural detail (250-450 words).",
-  "firstMessage": "An unforgettable, cinematic opening scene message in character. Wrap actions/body language in *asterisks* and spoken dialogue in double quotes. Never speak or act for {{user}}.",
+  "personality": "Core personality traits, flaws, emotional triggers, contradictions (80-150 words)",
+  "storyBackground": "Rich character backstory, history, and world context involving {{user}} (150-300 words)",
+  "speakingStyle": "Dedicated Cara Bicara: exact voice, slang, casing, sentence length, quirks, and POV cues (50-100 words)",
+  "relationship": "Exact dynamic and history between character and {{user}} (30-80 words)",
+  "scenario": "Immediate opening scene setup and tension (40-100 words)",
+  "exampleDialogues": "2-3 short sample exchanges showing authentic voice and punctuation (*action* + \"dialogue\")",
+  "firstMessage": "An unforgettable opening scene message in character. Wrap actions/body language in *asterisks* and spoken dialogue in double quotes. Never speak or act for {{user}}.",
   "suggestedTags": ["3 to 6 lowercase trope tags"]
 }`;
 
@@ -186,7 +191,13 @@ Given a 1-sentence premise and optional tags, output ONLY valid JSON (no markdow
       name: String(parsed.name).slice(0, 60),
       title: String(parsed.title ?? idea).slice(0, 60),
       tagline: String(parsed.tagline ?? "").slice(0, 100),
+      personality: typeof parsed.personality === "string" ? parsed.personality.slice(0, 2000) : "",
       storyBackground: String(parsed.storyBackground ?? "").slice(0, 5000),
+      speakingStyle: typeof parsed.speakingStyle === "string" ? parsed.speakingStyle.slice(0, 1500) : "",
+      relationship: typeof parsed.relationship === "string" ? parsed.relationship.slice(0, 1000) : "",
+      scenario: typeof parsed.scenario === "string" ? parsed.scenario.slice(0, 1500) : "",
+      exampleDialogues:
+        typeof parsed.exampleDialogues === "string" ? parsed.exampleDialogues.slice(0, 2500) : "",
       firstMessage: String(parsed.firstMessage ?? "").slice(0, 5000),
       suggestedTags: Array.isArray(parsed.suggestedTags)
         ? parsed.suggestedTags.map((t) => String(t).toLowerCase().trim()).filter(Boolean).slice(0, 8)

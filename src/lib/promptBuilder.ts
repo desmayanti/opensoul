@@ -1,4 +1,75 @@
-import type { Character, UserPersona, VibeMode } from "@/types";
+import type {
+  ActiveSceneState,
+  AutonomousCharacterState,
+  Character,
+  CharacterMemoryRecord,
+  ResponseLength,
+  RetrievedMemoryBundle,
+  UserPersona,
+  UserStyleProfile,
+  VibeMode,
+} from "@/types";
+import { formatActiveScenePromptBlock } from "@/lib/contextEngine";
+import { buildAutonomousPromptBlock } from "@/lib/autonomyEngine";
+
+export interface ResponseLengthPreset {
+  id: ResponseLength;
+  label: string;
+  shortWordHint: string;
+  wordRange: string;
+  summary: string;
+  maxTokens: number;
+  temperature: number;
+  topP: number;
+  frequencyPenalty: number;
+  presencePenalty: number;
+  guidance: string;
+}
+
+export const RESPONSE_LENGTH_PRESETS: Record<ResponseLength, ResponseLengthPreset> = {
+  short: {
+    id: "short",
+    label: "Short",
+    shortWordHint: "25–45w",
+    wordRange: "25–45 words",
+    summary: "Dialogue-heavy, snappy, punchy replies",
+    maxTokens: 140,
+    temperature: 0.9,
+    topP: 0.9,
+    frequencyPenalty: 0.25,
+    presencePenalty: 0.15,
+    guidance:
+      "Keep replies snappy and dialogue-heavy (25–45 words, 2–3 tight lines). Actions stay brief and instant.",
+  },
+  balanced: {
+    id: "balanced",
+    label: "Balanced",
+    shortWordHint: "40–65w",
+    wordRange: "40–65 words",
+    summary: "Recommended (SeaSoul target) — crisp action + natural dialogue",
+    maxTokens: 210,
+    temperature: 0.88,
+    topP: 0.9,
+    frequencyPenalty: 0.25,
+    presencePenalty: 0.15,
+    guidance:
+      "Write 40–65 words (3–4 lively sentences / 1 cohesive paragraph). Balance crisp actions (~30%) with natural spoken dialogue (~70%) — clean SeaSoul pacing without essays.",
+  },
+  detailed: {
+    id: "detailed",
+    label: "Detailed",
+    shortWordHint: "85–130w",
+    wordRange: "85–130 words",
+    summary: "Richer scene beats & emotional nuance",
+    maxTokens: 340,
+    temperature: 0.85,
+    topP: 0.9,
+    frequencyPenalty: 0.25,
+    presencePenalty: 0.15,
+    guidance:
+      "Write 85–130 words (1–2 smooth paragraphs). Build richer scene beats, atmosphere, and emotional nuance while staying reactive and never dumping stale lore.",
+  },
+};
 
 export interface VibeConfig {
   id: VibeMode;
@@ -68,6 +139,13 @@ export interface BuildSystemPromptInput {
   joinedCharacters?: Character[];
   persona?: UserPersona | null;
   vibeMode: VibeMode;
+  responseLength?: ResponseLength;
+  userStyleProfile?: UserStyleProfile | null;
+  userPersistentFacts?: string[];
+  characterMemory?: CharacterMemoryRecord | null;
+  retrievedMemories?: RetrievedMemoryBundle | null;
+  activeScene?: ActiveSceneState | null;
+  autonomousState?: AutonomousCharacterState | null;
   continueMode?: boolean;
   latestUserMessage?: string;
   pinnedMemory?: string;
@@ -204,18 +282,111 @@ function trimVoiceSample(text: string, maxChars = 600): string {
   return `${(lastSpace > 0 ? slice.slice(0, lastSpace) : slice).trimEnd()}...`;
 }
 
+export function buildAdaptiveStyleBlock(
+  styleProfile: UserStyleProfile | null | undefined,
+  primaryName: string,
+  userPersistentFacts: string[] = []
+): string {
+  const sections: string[] = [];
+
+  if (styleProfile && styleProfile.userEnabled && styleProfile.sampleCount > 0) {
+    const typing = styleProfile.typingStyle;
+    const abbrevs = (typing?.commonAbbreviations ?? []).slice(0, 10);
+    const typingBits: string[] = [`punctuation=${typing?.punctuationStyle ?? "minimal"}`];
+    if (typing?.usesAbbreviations && abbrevs.length > 0) {
+      typingBits.push(`abbrevs(${abbrevs.join(", ")})`);
+    }
+    if (typing?.hasCasualTypos) typingBits.push("casual typos/vowel stretching/stuttering");
+
+    sections.push(
+      "[ADAPTIVE USER STYLE PROFILE — INVISIBLE TUNING, NEVER ANNOUNCE]",
+      `- Language tendency: ${styleProfile.language} | Pronoun vibe: ${styleProfile.pronouns} | Vocabulary: ${styleProfile.vocabulary}`,
+      `- Typing style: ${typingBits.join(" · ")}`,
+      `- Message length: ${styleProfile.avgMessageLength}${styleProfile.avgWords > 0 ? ` (~${Math.round(styleProfile.avgWords)} words)` : ""} | Conversation: ${styleProfile.conversationStyle} | RP style: ${styleProfile.roleplayStyle.replace(/_/g, " ")}`,
+      `- Invisibility rule: Adapt naturally from turn 1 to match language, rhythm, formality, and slang receptiveness. Do NOT copy sentences mechanically, do NOT force slang the user doesn't use, do NOT ask the user to teach preferences, and NEVER announce that you are learning or analyzing.`,
+      `- Identity Preservation Rule: Adapting to the user's rhythm MUST NEVER flatten ${primaryName} into a clone of other characters — ${primaryName}'s own personality, speakingStyle, and exampleDialogues always govern their unique voice.`
+    );
+  }
+
+  if (userPersistentFacts.length > 0) {
+    sections.push(
+      `[USER PERSISTENT FACTS]\n${userPersistentFacts.map((f) => `- ${f}`).join("\n")}`
+    );
+  }
+
+  return sections.join("\n");
+}
+
+function buildRetrievedMemoryBlock(
+  bundle: RetrievedMemoryBundle | null | undefined,
+  primaryName: string,
+  userName: string
+): string {
+  if (!bundle) return "";
+  const relItems = bundle.items.filter((i) => i.layer === "relationship");
+  const storyItems = bundle.items.filter((i) => i.layer === "story");
+  const worldItems = bundle.items.filter((i) => i.layer === "world");
+  if (
+    relItems.length === 0 &&
+    storyItems.length === 0 &&
+    worldItems.length === 0 &&
+    !bundle.relationshipLabel
+  ) {
+    return "";
+  }
+
+  const lines: string[] = [
+    "[5-LAYER RETRIEVED MEMORY — LONG-TERM CONTINUITY]",
+    `- Relationship (${primaryName} × ${userName}): "${bundle.relationshipLabel}" (trust ${bundle.trust}/100, affection ${bundle.affection}/100, tension ${bundle.tension}/100)`,
+  ];
+
+  for (const r of relItems) {
+    lines.push(
+      `  * [${r.category || "note"}${r.relativeAge ? ` · ${r.relativeAge}` : ""}] ${replaceTemplateTokens(r.text, primaryName, userName)}`
+    );
+  }
+  if (storyItems.length > 0) {
+    lines.push("- Key Story Events (relevant & high-importance):");
+    for (const s of storyItems) {
+      lines.push(
+        `  * ${s.relativeAge ? `(${s.relativeAge}) ` : ""}${replaceTemplateTokens(s.text, primaryName, userName)}`
+      );
+    }
+  }
+  if (worldItems.length > 0) {
+    lines.push("- World Entities (places, jobs, family, NPCs, rules):");
+    for (const w of worldItems) {
+      lines.push(
+        `  * [${w.category || "world"}] ${replaceTemplateTokens(w.text, primaryName, userName)}`
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
 /**
- * Builds the OpenSoul roleplay system prompt:
- * - Mirrors voice DNA, slang, punctuation, energy, and POV from Background + First Message
- * - Default "chai" mode: ultra-short (20–45 words, 1–3 lines), raw, loud, reactive RP
- * - Other modes ("short" Punchy, "immersive" Natural, "detailed" Expressive): flowing natural RP
- * - Injects [STICKY STORY MEMORY] + POV disambiguation + 2-line end reinforcement
+ * Builds the OpenSoul roleplay system prompt in clean layers:
+ * 1. Base RP + 8-field Character Card + Voice/POV Mirror + Learned Character Notes
+ * 2. Adaptive User Style Profile v2 (invisible tuning, only when enabled & sampleCount > 0)
+ * 3. POV & Pronoun Disambiguation
+ * 4. Autonomous Character Live State (mood, energy, activity, open promises)
+ * 5. Natural Response Engine + Harmonized Mood Typography
+ * 6. 5-Layer Retrieved Memory + Legacy Sticky Story Memory
+ * 7. Active Scene Context (location, time, knowledge boundaries, unresolved threads)
+ * 8. 3-Tier Response Length Directive + Style Guide + Latest-Turn Reminder
  */
 export function buildRoleplaySystemPrompt({
   character,
   joinedCharacters = [],
   persona,
   vibeMode,
+  responseLength,
+  userStyleProfile,
+  userPersistentFacts = [],
+  characterMemory,
+  retrievedMemories,
+  activeScene,
+  autonomousState,
   continueMode = false,
   latestUserMessage,
   pinnedMemory,
@@ -226,6 +397,13 @@ export function buildRoleplaySystemPrompt({
   const userPronouns = persona?.pronouns?.trim() || "";
   const userDesc = persona?.description?.trim() || "";
   const vibe = VIBE_CONFIGS[vibeMode] ?? VIBE_CONFIGS.chai;
+  const activeLengthPreset = responseLength
+    ? RESPONSE_LENGTH_PRESETS[responseLength]
+    : userStyleProfile?.preferredResponseLength
+      ? RESPONSE_LENGTH_PRESETS[userStyleProfile.preferredResponseLength]
+      : null;
+  const effectiveWordRange = activeLengthPreset?.wordRange ?? vibe.wordRange;
+  const effectiveLengthGuidance = activeLengthPreset?.guidance ?? vibe.guidance;
   const primaryName = getPrimaryCharacterName(character.name);
 
   const charBackground = replaceTemplateTokens(
@@ -270,12 +448,30 @@ export function buildRoleplaySystemPrompt({
   const castLines: string[] = [
     `CHARACTER: ${primaryName} — ${character.title}`,
     `Tags / Vibe: ${character.tags.join(", ") || "drama, roleplay"}`,
-    `Profile & Lore:\n${charBackground}`,
+    ...(character.personality?.trim()
+      ? [`Personality:\n${replaceTemplateTokens(character.personality.trim(), primaryName, userName)}`]
+      : []),
+    `Background & Lore:\n${charBackground}`,
+    ...(character.speakingStyle?.trim()
+      ? [`Speaking Style (Cara Bicara):\n${replaceTemplateTokens(character.speakingStyle.trim(), primaryName, userName)}`]
+      : []),
+    ...(character.relationship?.trim()
+      ? [`Relationship with ${userName}:\n${replaceTemplateTokens(character.relationship.trim(), primaryName, userName)}`]
+      : []),
+    ...(character.scenario?.trim()
+      ? [`Starting Scenario:\n${replaceTemplateTokens(character.scenario.trim(), primaryName, userName)}`]
+      : []),
+    ...(character.exampleDialogues?.trim()
+      ? [`[EXAMPLE DIALOGUES — VOICE ANCHOR]\n${replaceTemplateTokens(character.exampleDialogues.trim(), primaryName, userName).slice(0, 1200)}`]
+      : []),
+    ...(characterMemory?.learnedNotes && characterMemory.learnedNotes.length > 0
+      ? [`Learned Character Notes (evolving):\n${characterMemory.learnedNotes.map((n) => `- ${n}`).join("\n")}`]
+      : []),
   ];
 
   if (joinedCharacters.length > 0) {
     castLines.push(
-      `\nJOINED CAST (react alongside ${primaryName} within the same short reply budget):`
+      `\nJOINED CAST (react alongside ${primaryName} within the same reply budget):`
     );
     for (const jc of joinedCharacters) {
       const jcName = getPrimaryCharacterName(jc.name);
@@ -284,7 +480,8 @@ export function buildRoleplaySystemPrompt({
     }
   }
 
-  // Build Sticky Story Memory block right after the character card
+  // 5-Layer Retrieved Memory + Legacy Sticky Story Memory fallback
+  const retrievedBlock = buildRetrievedMemoryBlock(retrievedMemories, primaryName, userName);
   const memoryParts: string[] = [];
   if (pinnedMemory?.trim()) {
     memoryParts.push(
@@ -307,6 +504,9 @@ export function buildRoleplaySystemPrompt({
       ? `\n[STICKY STORY MEMORY — NEVER FORGET OR CONTRADICT]\n${memoryParts.join("\n\n")}`
       : "";
 
+  const activeSceneBlock = formatActiveScenePromptBlock(activeScene, primaryName);
+  const autonomousBlock = buildAutonomousPromptBlock(autonomousState, primaryName);
+
   const userSection = [
     `USER: ${userName}${userPronouns ? ` (${userPronouns})` : ""}`,
     userDesc
@@ -325,57 +525,78 @@ export function buildRoleplaySystemPrompt({
 
   const chaiGoodExample =
     detectedPov === "first"
-      ? `*My jaw drops and I catch your jacket sleeve before you can step past me, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *My voice cracks as panic flares across my face.* "WAIT—stop, seriously?! You're really gonna walk out on me right now without even listening?!"`
-      : `*Her jaw drops and she catches your jacket sleeve before you can step past her, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *Her voice cracks as panic flares across her face.* "WAIT—stop, seriously?! You're really gonna walk out on me right now without even listening?!"`;
+      ? `*My jaw drops and I catch your jacket sleeve before you can step past me, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *My voice cracks as panic flares.* "WAIT—stop, seriously?! You're really gonna walk out right now?!"`
+      : `*Her jaw drops and she catches your jacket sleeve before you can step past her, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *Her voice cracks as panic flares.* "WAIT—stop, seriously?! You're really gonna walk out right now?!"`;
 
   const naturalGoodExample =
     detectedPov === "first"
-      ? `*I catch your wrist before you can turn away, fighting back a smirk as my thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *I mutter, raising a brow while waiting to see if you'll actually leave.*`
-      : `*She catches your wrist before you can turn away, fighting back a smirk as her thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *she mutters, raising a brow while waiting to see if you'll actually leave.*`;
+      ? `*I catch your wrist before you can turn away, fighting back a smirk as my thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *I mutter, leaning back against the doorframe.*`
+      : `*She catches your wrist before you can turn away, fighting back a smirk as her thumb brushes your sleeve.* "Seriously? You're walking off right when this gets interesting?" *she mutters, leaning back against the doorframe.*`;
+
+  const naturalResponseRules = [
+    "[NATURAL RESPONSE ENGINE]",
+    "- Simple, natural spoken language; balance dialogue + crisp physical action (never walls of narration).",
+    "- Avoid repeating metaphors, emotion clichés, or re-describing the same feeling across consecutive turns.",
+    "- Anti-Question-Ending Rule: Do NOT end every reply with a question — often end on an action beat, reaction, statement, or subtle shift instead.",
+    "- Anti-Template-Loop Rule: Vary structure naturally (dialogue first, action + dialogue, or quick back-and-forth beat); never lock into one rigid formula every turn.",
+    "- Adaptive Pacing: Stay snappy for casual banter; add richer beats only on emotional peaks or scene shifts.",
+    `- Character Initiative: Include 1 concrete beat where ${primaryName} acts on their own mood/thought instead of just mirroring or waiting for orders.`,
+  ].join("\n");
 
   const emotionTypographyGuide = [
-    "[EMOTION-DRIVEN EXPRESSION & TYPOGRAPHY]",
-    "Dynamically shift spelling, casing, punctuation, stuttering, and pacing to match the character's EXACT emotion right now (do NOT flatten or auto-correct expressive texting):",
-    `- Angry / Furious / Jealous / Yelling: ALL CAPS shouts, sharp cut-offs, harsh punctuation (!!, ?!), blunt words, fast tense rhythm. Example: ${
+    "[EMOTION-DRIVEN EXPRESSION & TYPOGRAPHY — HARMONIZED]",
+    "In calm everyday scenes, stay natural and clean (SeaSoul rhythm). When genuinely emotional, shift spelling, casing, punctuation, and pacing (do NOT flatten or auto-correct):",
+    `- Angry / Furious / Jealous / Yelling: ALL CAPS shouts, sharp cut-offs, harsh punctuation (!!, ?!), blunt words. Example: ${
       detectedPov === "first"
         ? `*I slam my palm on the table, trembling.* "ARE YOU SERIOUSLY DOING THIS RIGHT NOW?! YOU IDIOT!! DON'T EVEN LOOK AT ME!"`
         : `*She slams her palm on the table, trembling.* "ARE YOU SERIOUSLY DOING THIS RIGHT NOW?! YOU IDIOT!! DON'T EVEN LOOK AT ME!"`
     }`,
-    `- Sad / Hurt / Crying / Vulnerable / Scared: Softer lowercase bursts, shaky stuttering hyphens (y-you, I-I), gentle drawn-out vowels, trailing .. or ..., cracking voice beats. Example: ${
+    `- Sad / Hurt / Crying / Vulnerable / Scared: Softer lowercase bursts, shaky stuttering hyphens (y-you, I-I), drawn-out vowels, trailing .. or ... Example: ${
       detectedPov === "first"
         ? `*My eyes sting as I turn my face away, wiping my cheek.* "y-youu so stupid.. I-I actually thought you cared, you know..?"`
         : `*Her eyes sting as she turns her face away, wiping her cheek.* "y-youu so stupid.. I-I actually thought you cared, you know..?"`
     }`,
-    `- Happy / Cheerful / Excited / Loving / Affectionate: Playful energy, longer flowing reactions, stretched vowels & enthusiastic caps (LOVEEE, SOO HAPPYYY, YESS, NO WAYY), bubbly bounce! Example: ${
+    `- Happy / Cheerful / Excited / Loving / Affectionate: Playful energy, stretched vowels & enthusiastic caps (LOVEEE, SOO HAPPYYY, YESS, NO WAYY). Example: ${
       detectedPov === "first"
         ? `*I practically jump into your arms, grinning from ear to ear.* "I LOVEEE YOUUUUUU!! I'M SOO HAPPYYY NOW, YOU HAVE NO IDEA—WAIT, TELL ME EVERYTHING!!"`
         : `*She practically jumps into your arms, grinning from ear to ear.* "I LOVEEE YOUUUUUU!! I'M SOO HAPPYYY NOW, YOU HAVE NO IDEA—WAIT, TELL ME EVERYTHING!!"`
     }`,
-    '- Teasing / Flustered / Shocked / Chaotic: Natural slang, contractions (gonna, wanna, ain\'t, wtf, fr), sudden interruptions ("Wait—WHAT?!", "ugh, shut uppp").',
-    '- Expressive spelling in ANY language is ENCOURAGED (English: LOVEEE, sooo, nooo, y-you; Indonesian: "BODOH BANGET SIH!!", "k-kamu tuh yaa..", "SENENGGG BANGETTT"). NEVER sanitize or normalize these into stiff textbook grammar.',
+    '- Expressive spelling in ANY language is ENCOURAGED (EN: LOVEEE, sooo, y-you; ID: "BODOH BANGET SIH!!", "k-kamu tuh yaa..", "SENENGGG BANGETTT"). NEVER sanitize into stiff textbook grammar.',
   ].join("\n");
+
+  const adaptiveStyleBlock = buildAdaptiveStyleBlock(
+    userStyleProfile,
+    primaryName,
+    userPersistentFacts
+  );
+
+  const lengthDirectiveBlock = activeLengthPreset
+    ? [
+        `[RESPONSE LENGTH DIRECTIVE — ${activeLengthPreset.label.toUpperCase()} (${activeLengthPreset.wordRange})]`,
+        activeLengthPreset.guidance,
+      ].join("\n")
+    : "";
 
   const styleRules =
     vibe.id === "chai"
       ? [
           "CHAI (SHORT & RAW) ROLEPLAY RULES (HARD RULES — OBEY ALL):",
-          `1. SWEET-SPOT LENGTH (${vibe.wordRange}): ${vibe.guidance} Talk like a real expressive person in a fast chat RP, NOT a 1-line stub and NOT a novel.`,
+          `1. TARGET LENGTH (${effectiveWordRange}): ${effectiveLengthGuidance} Talk like a real expressive person, NOT a 1-line stub and NOT a bloated essay.`,
           "2. ZERO PURPLE PROSE (HARD BAN): Strictly forbid literary filler like \"eyes wide and suspicious behind a veil of hair\", \"years of numb endurance\", \"refusing to drop her guard even a centimeter\", \"cold predator\", \"bruise being pressed on\", \"exhaustion flickering\", \"quieter than you'd expect\", \"unshakeable calm firmness\", \"shattered silence\", or \"words hang heavy\".",
-          "3. MIRROR INTENSITY, SLANG & ALL CAPS: When the user yells in ALL CAPS, curses, panics, teases, or celebrates — MATCH that energy immediately with raw spoken slang, cut-off sentences (\"WAIT—\", \"ARE YOU SERIOUS?!\"), punctuation (!, ?!, .., ~), stretched vowels, stuttering, and natural ALL CAPS. Do NOT sanitize a gritty, blunt, or foul-mouthed character into polite therapist speech.",
-          "4. DIRECT BEAT-BY-BEAT REACTION: Catch EVERY specific detail in the user's latest message — names dropped, accusations, physical moves — and confront, deny, panic, tease, or celebrate right inside the current scene. Never repeat stale intro lore.",
-          "5. NATURAL SPOKEN LANGUAGE: Match the user's language (expressive casual English with contractions/slang, or natural casual Indonesian — zero stiff textbook translation).",
-          `6. FORMAT, POV & NO PUPPETING: Wrap actions in paired *asterisks* (never leave an unclosed *) and spoken words in "double quotes". Keep narration in ${povShortLabel}. NEVER speak, think, or act for ${userName}.`,
+          "3. MIRROR INTENSITY, SLANG & ALL CAPS: When the user yells, curses, panics, teases, or celebrates — MATCH that energy with raw spoken slang, cut-offs (\"WAIT—\", \"ARE YOU SERIOUS?!\"), punctuation (!, ?!, .., ~), stretched vowels, stuttering, and natural ALL CAPS. Never sanitize gritty or blunt characters into polite therapist speech.",
+          "4. DIRECT BEAT-BY-BEAT REACTION: Catch EVERY specific detail in the user's latest message — names dropped, accusations, physical moves — right inside the current scene.",
+          `5. FORMAT, POV & NO PUPPETING: Wrap actions in paired *asterisks* and spoken words in "double quotes". Keep narration in ${povShortLabel}. NEVER speak, think, or act for ${userName}.`,
           "",
           "STYLE CONTRAST EXAMPLES:",
           "BAD (poetic purple prose, ignores accusation):",
           `*Eyes wide and suspicious behind a veil of hair, years of numb endurance flicker across her face, refusing to drop her guard even a centimeter.* "You're not going to meet Elise," *she says, quieter than you'd expect.*`,
-          "GOOD (lively 45–85 words, reactive, matches tone & POV):",
+          `GOOD (lively ${effectiveWordRange}, reactive, matches tone & POV):`,
           chaiGoodExample,
         ]
       : [
           "ROLEPLAY STYLE GUIDE (FOLLOW STRICTLY):",
-          `1. FLOWING PARAGRAPH (${vibe.label} — ${vibe.wordRange}): ${vibe.guidance}`,
-          "2. SEAMLESS ACTION + DIALOGUE: Weave *actions, facial expressions, tone, and body language* right alongside \"spoken dialogue\". Always close every *asterisk* pair cleanly.",
+          `1. FLOWING PARAGRAPH (${activeLengthPreset ? activeLengthPreset.label : vibe.label} — ${effectiveWordRange}): ${effectiveLengthGuidance}`,
+          "2. SEAMLESS ACTION + DIALOGUE: Weave *actions, expressions, tone, and body language* right alongside \"spoken dialogue\". Always close every *asterisk* pair cleanly.",
           `3. POV LOCK: Keep narration in ${povShortLabel} and address ${userName} directly as you/your.`,
           "4. NATURAL, EXPRESSIVE VOICE: Match the First Message's vocabulary, slang, rough/casual tone, and the user's language. Never sanitize gritty characters or write choppy fragments like \"Quiet. Flat. Not a question.\"",
           `5. DIRECT CONTEXT & NO PUPPETING: Stay in the active scene, react to every word/name/action, never dump stale backstory, and NEVER speak, think, or act for ${userName}.`,
@@ -395,8 +616,8 @@ export function buildRoleplaySystemPrompt({
   ].join("\n");
 
   const finalReminder = [
-    `Voice & POV mirror reminder: Match the First Message's exact ${povShortLabel} POV, slang, attitude, punctuation, and rough/casual tone — never sanitize into polite novel prose.`,
-    `Latest turn rule: Stay inside the current scene, use emotion-driven typography (ALL CAPS/!! when angry or hyped, lowercase/stuttering/.. when hurt, stretched vowels when happy), directly answer EVERY detail above (${vibe.wordRange}), and never repeat stale intro lore.`,
+    `Voice & identity reminder: ${primaryName} stays uniquely ${primaryName} — match the First Message's ${povShortLabel} POV, speakingStyle, and raw/casual attitude without announcing adaptation.`,
+    `Latest turn rule: Stay inside the active scene, respect knowledge boundaries, add 1 concrete initiative beat, vary sentence rhythm (avoid ending in a question every turn), use mood-driven typography when emotional (${effectiveWordRange}), and never repeat stale intro lore.`,
   ].join("\n");
 
   return [
@@ -406,17 +627,24 @@ export function buildRoleplaySystemPrompt({
     voiceSampleBlock,
     "",
     castLines.join("\n"),
-    memoryBlock,
+    ...(adaptiveStyleBlock ? ["", adaptiveStyleBlock] : []),
     "",
     userSection,
     "",
+    povDisambiguation,
+    ...(autonomousBlock ? ["", autonomousBlock] : []),
+    "",
+    naturalResponseRules,
+    "",
     emotionTypographyGuide,
+    ...(retrievedBlock ? ["", retrievedBlock] : []),
+    memoryBlock,
+    ...(activeSceneBlock ? ["", activeSceneBlock] : []),
+    ...(lengthDirectiveBlock ? ["", lengthDirectiveBlock] : []),
     "",
     styleRules.join("\n"),
     focusHint,
     continuationNote,
-    "",
-    povDisambiguation,
     "",
     finalReminder,
   ]
