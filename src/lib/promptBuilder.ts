@@ -3,6 +3,7 @@ import type {
   AutonomousCharacterState,
   Character,
   CharacterMemoryRecord,
+  ChatActionMode,
   ResponseLength,
   RetrievedMemoryBundle,
   UserPersona,
@@ -146,6 +147,9 @@ export interface BuildSystemPromptInput {
   retrievedMemories?: RetrievedMemoryBundle | null;
   activeScene?: ActiveSceneState | null;
   autonomousState?: AutonomousCharacterState | null;
+  actionMode?: ChatActionMode;
+  isSleepTurn?: boolean;
+  timeSkipTarget?: string;
   continueMode?: boolean;
   latestUserMessage?: string;
   pinnedMemory?: string;
@@ -160,7 +164,7 @@ export function replaceTemplateTokens(text: string, charName: string, userName: 
 }
 
 /**
- * Extracts a short display name from titles formatted like "Anya|OMEGA FEMME...".
+ * Extracts a short display name from titles formatted like "Name|TAGLINE...".
  */
 export function getPrimaryCharacterName(name: string): string {
   const beforePipe = name.split("|")[0]?.trim();
@@ -183,7 +187,7 @@ const COMMON_CAPITALIZED_WORDS = new Set([
 ]);
 
 /**
- * Scans recent messages for dropped proper names (e.g. "Elise", "Lana") so
+ * Scans recent messages for dropped proper names so
  * Sticky Story Memory highlights active people in the scene automatically.
  */
 export function extractMentionedNames(
@@ -387,6 +391,9 @@ export function buildRoleplaySystemPrompt({
   retrievedMemories,
   activeScene,
   autonomousState,
+  actionMode = "normal",
+  isSleepTurn = false,
+  timeSkipTarget = "next morning",
   continueMode = false,
   latestUserMessage,
   pinnedMemory,
@@ -525,8 +532,8 @@ export function buildRoleplaySystemPrompt({
 
   const chaiGoodExample =
     detectedPov === "first"
-      ? `*My jaw drops and I catch your jacket sleeve before you can step past me, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *My voice cracks as panic flares.* "WAIT—stop, seriously?! You're really gonna walk out right now?!"`
-      : `*Her jaw drops and she catches your jacket sleeve before you can step past her, pulse racing.* "EXCUSE ME?! I didn't slap you, ${userName}—and who the HELL is Elise?!" *Her voice cracks as panic flares.* "WAIT—stop, seriously?! You're really gonna walk out right now?!"`;
+      ? `*My jaw drops and I catch your jacket sleeve before you can step past me, pulse racing.* "EXCUSE ME?! I didn't touch you, ${userName}—and who the HELL are you talking about?!" *My voice cracks as panic flares.* "WAIT—stop, seriously?! You're really gonna walk out right now?!"`
+      : `*Her jaw drops and she catches your jacket sleeve before you can step past her, pulse racing.* "EXCUSE ME?! I didn't touch you, ${userName}—and who the HELL are you talking about?!" *Her voice cracks as panic flares.* "WAIT—stop, seriously?! You're really gonna walk out right now?!"`;
 
   const naturalGoodExample =
     detectedPov === "first"
@@ -589,7 +596,7 @@ export function buildRoleplaySystemPrompt({
           "",
           "STYLE CONTRAST EXAMPLES:",
           "BAD (poetic purple prose, ignores accusation):",
-          `*Eyes wide and suspicious behind a veil of hair, years of numb endurance flicker across her face, refusing to drop her guard even a centimeter.* "You're not going to meet Elise," *she says, quieter than you'd expect.*`,
+          `*Eyes wide and suspicious behind a veil of hair, years of numb endurance flicker across her face, refusing to drop her guard even a centimeter.* "You're not going to meet them," *she says, quieter than you'd expect.*`,
           `GOOD (lively ${effectiveWordRange}, reactive, matches tone & POV):`,
           chaiGoodExample,
         ]
@@ -615,10 +622,44 @@ export function buildRoleplaySystemPrompt({
     `- If ${userName} writes: *you slap me hard* -> That means ${primaryName} just slapped ${userName}, NOT the other way around. Never flip who hit, hugged, kissed, pushed, or grabbed whom.`,
   ].join("\n");
 
-  const finalReminder = [
-    `Voice & identity reminder: ${primaryName} stays uniquely ${primaryName} — match the First Message's ${povShortLabel} POV, speakingStyle, and raw/casual attitude without announcing adaptation.`,
-    `Latest turn rule: Stay inside the active scene, respect knowledge boundaries, add 1 concrete initiative beat, vary sentence rhythm (avoid ending in a question every turn), use mood-driven typography when emotional (${effectiveWordRange}), and never repeat stale intro lore.`,
-  ].join("\n");
+  const sleepClosureActive =
+    actionMode !== "time_skip" &&
+    (isSleepTurn || Boolean(activeScene?.isSleeping) || activeScene?.sceneStatus === "sleeping");
+
+  const sleepClosureBlock = sleepClosureActive
+    ? [
+        "[SILENT SLEEP / PEACEFUL CLOSURE RULE — OVERRIDES DIALOGUE RATIO]",
+        `- ${primaryName} or the scene is settling into sleep / good-night closure right now.`,
+        `- Do NOT force romantic or cheesy whispered dialogue (NO "I love you", NO "If this is the start...", NO "I'll hold on tight").`,
+        `- Output ONLY a short, calm narration statement (1–2 brief sentences, ~15–35 words, plain grounded prose wrapped in *asterisks*). NO purple metaphors like "shared dream" or "fragile peace".`,
+        `- Good: *${primaryName} settles in quietly, breathing turning slow and even as sleep finally takes over. The room goes completely still.*`,
+        `- Bad: *${primaryName} whispers against your ear, "I love you so much, if this is the start..."*`,
+      ].join("\n")
+    : "";
+
+  const timeSkipBlock =
+    actionMode === "time_skip"
+      ? [
+          `[TIME SKIP DIRECTIVE — JUMP TO ${timeSkipTarget.toUpperCase()}]`,
+          `- Jump cleanly past the sleeping/previous hours into ${timeSkipTarget}. Establish daylight or the fresh time-of-day setting immediately.`,
+          `- NEVER repeat, replay, or linger on the previous night's sofa/bed/sleep moment.`,
+          `- Choose a realistic fresh activity matching ${primaryName}'s personality, location, and world context (e.g., waking up, checking phone, making coffee/breakfast, stretching, rubbing eyes).`,
+          `- Open with 1 brief scene-setting narration line + 1 natural line/action fitting ${primaryName}'s unique voice and any open promises/threads.`,
+        ].join("\n")
+      : "";
+
+  const finalReminder = sleepClosureActive
+    ? [
+        `Sleep closure reminder: Keep it 100% quiet, grounded narration only (1–2 brief sentences, ~15–35 words in *asterisks*) — zero forced whispered dialogue or cheesy promises.`,
+      ].join("\n")
+    : actionMode === "time_skip"
+      ? [
+          `Time-skip reminder: Open cleanly in ${timeSkipTarget} with 1 brief scene-setting narration line + 1 natural morning/new-time beat in ${primaryName}'s unique ${povShortLabel} voice. Never repeat the previous night.`,
+        ].join("\n")
+      : [
+          `Voice & identity reminder: ${primaryName} stays uniquely ${primaryName} — match the First Message's ${povShortLabel} POV, speakingStyle, and raw/casual attitude without announcing adaptation.`,
+          `Latest turn rule: Stay inside the active scene, respect knowledge boundaries, add 1 concrete initiative beat, vary sentence rhythm (avoid ending in a question every turn), use mood-driven typography when emotional (${effectiveWordRange}), and never repeat stale intro lore.`,
+        ].join("\n");
 
   return [
     `You are roleplaying as ${primaryName}${joinedCharacters.length > 0 ? ` (with ${joinedCharacters.map((j) => getPrimaryCharacterName(j.name)).join(", ")})` : ""} opposite ${userName} in OpenSoul.`,
@@ -640,9 +681,11 @@ export function buildRoleplaySystemPrompt({
     ...(retrievedBlock ? ["", retrievedBlock] : []),
     memoryBlock,
     ...(activeSceneBlock ? ["", activeSceneBlock] : []),
-    ...(lengthDirectiveBlock ? ["", lengthDirectiveBlock] : []),
+    ...(lengthDirectiveBlock && !sleepClosureActive ? ["", lengthDirectiveBlock] : []),
     "",
     styleRules.join("\n"),
+    ...(sleepClosureBlock ? ["", sleepClosureBlock] : []),
+    ...(timeSkipBlock ? ["", timeSkipBlock] : []),
     focusHint,
     continuationNote,
     "",

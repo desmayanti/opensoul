@@ -51,6 +51,10 @@ const StyleProfileCard = dynamic(
   () => import("@/components/StyleProfileCard").then((m) => m.StyleProfileCard),
   { ssr: false }
 );
+const NotificationsCard = dynamic(
+  () => import("@/components/NotificationsCard").then((m) => m.NotificationsCard),
+  { ssr: false }
+);
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -503,6 +507,9 @@ export default function SettingsPage() {
         onChangeLength={handleStyleLengthChange}
         onReset={handleResetStyleProfile}
       />
+
+      {/* Character Proactive Notifications (Lazy-loaded, zero-blur) */}
+      <NotificationsCard />
 
       {/* BYOK Keys Card */}
       <section className="space-y-4 rounded-3xl border border-white/8 bg-surface p-5 sm:p-6">

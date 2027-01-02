@@ -9,6 +9,7 @@ export type {
   AutonomousCharacterState,
   CharacterMemoryRecord,
   CharacterPromise,
+  ChatActionMode,
   MemoryConsolidationPatch,
   RelationshipMemoryNote,
   RelationshipMemoryRecord,
@@ -16,6 +17,7 @@ export type {
   ResponseLength,
   RetrievedMemoryBundle,
   RetrievedMemoryItem,
+  SceneStatus,
   StoryMemoryEvent,
   StyleAnalyzerMeta,
   StyleAvgMessageLength,
@@ -147,6 +149,20 @@ export interface ChatMessage {
   createdAt: string;
   updatedAt: string;
   isDemo?: boolean;
+  /** Optional subtle timeline divider pill shown above time-skip messages (e.g. "Next Morning"). */
+  dividerLabel?: string;
+  /** True when generated proactively after an inactivity gap. */
+  isProactive?: boolean;
+}
+
+export interface NotificationPreferences {
+  enabled: boolean;
+  inactivityThresholdHours: 24 | 48 | 72 | 168;
+  quietHoursEnabled: boolean;
+  quietStartHour: number; // 0-23 (default 22)
+  quietEndHour: number; // 0-23 (default 7)
+  timezone: string; // e.g. "Asia/Jakarta"
+  lastCheckedAt?: string;
 }
 
 export interface ConversationSession {
@@ -167,6 +183,11 @@ export interface ConversationSession {
   /** Structured active scene continuity state (synced every turn & on consolidation). */
   activeScene?: ActiveSceneState;
   lastConsolidationUserCount?: number;
+  /** Proactive inactivity tracking (per chat session / character). */
+  lastUserMessageAt?: string;
+  lastProactivePingAt?: string;
+  notificationsMuted?: boolean;
+  hasUnreadProactive?: boolean;
   messages: ChatMessage[];
   createdAt: string;
   updatedAt: string;

@@ -70,8 +70,14 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept or cache live AI streaming / API endpoints
-  if (url.pathname.startsWith("/api/")) return;
+  // Never intercept or cache live AI streaming, push, cron, or any API endpoints
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/api/push/") ||
+    url.pathname.startsWith("/api/cron/")
+  ) {
+    return;
+  }
 
   // Navigation requests: network-first with dark-crimson offline fallback
   if (request.mode === "navigate") {
@@ -126,4 +132,74 @@ self.addEventListener("fetch", (event) => {
       )
     );
   }
+});
+
+// Web Push: show lockscreen character notification (never cached)
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { body: event.data ? event.data.text() : "Someone sent you a message." };
+  }
+
+  const title = typeof payload.title === "string" && payload.title ? payload.title : "OpenSoul";
+  const body =
+    typeof payload.body === "string" && payload.body
+      ? payload.body
+      : "Hey, you've been quiet lately.";
+  const icon =
+    typeof payload.icon === "string" && payload.icon
+      ? payload.icon
+      : "/icons/icon-192.png";
+  const badge =
+    typeof payload.badge === "string" && payload.badge
+      ? payload.badge
+      : "/icons/icon-192.png";
+  const url =
+    typeof payload.url === "string" && payload.url.startsWith("/")
+      ? payload.url
+      : "/chats";
+  const tag =
+    typeof payload.tag === "string" && payload.tag
+      ? payload.tag
+      : "opensoul-proactive";
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon,
+      badge,
+      tag,
+      renotify: true,
+      data: { url },
+    })
+  );
+});
+
+// Notification click: focus existing OpenSoul tab & navigate, or open a new window
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl =
+    event.notification?.data?.url &&
+    typeof event.notification.data.url === "string" &&
+    event.notification.data.url.startsWith("/")
+      ? event.notification.data.url
+      : "/chats";
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          if ("focus" in client) {
+            if ("navigate" in client) {
+              return client.navigate(targetUrl).then(() => client.focus());
+            }
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(targetUrl);
+      })
+  );
 });

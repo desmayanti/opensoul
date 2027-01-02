@@ -18,6 +18,7 @@ import { hasLocalApiKey } from "@/lib/aiHeaders";
 import { AuthGate } from "@/components/AuthGate";
 import { OpenSoulLogo } from "@/components/OpenSoulLogo";
 import { Avatar } from "@/components/Avatar";
+import { ProactiveCheckRunner } from "@/components/ProactiveCheckRunner";
 import { useToast } from "@/context/ToastContext";
 
 const NAV_ITEMS = [
@@ -55,6 +56,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (isChatRoom) {
     return (
       <AuthGate>
+        <ProactiveCheckRunner />
         <main className="min-h-dvh w-full bg-background">{children}</main>
       </AuthGate>
     );
@@ -62,6 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthGate>
+      <ProactiveCheckRunner />
       <div className="flex min-h-dvh w-full bg-background">
         {/* Desktop Left Sidebar */}
         <aside className="sticky top-0 hidden h-dvh w-59 shrink-0 flex-col border-r border-white/7 bg-surface px-4 py-6 md:flex lg:w-63">

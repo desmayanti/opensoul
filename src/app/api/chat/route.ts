@@ -5,6 +5,7 @@ import type {
   AutonomousCharacterState,
   Character,
   CharacterMemoryRecord,
+  ChatActionMode,
   ResponseLength,
   RetrievedMemoryBundle,
   UserPersona,
@@ -19,6 +20,11 @@ import {
   getPrimaryCharacterName,
   replaceTemplateTokens,
 } from "@/lib/promptBuilder";
+import {
+  advanceTimeOfDay,
+  detectSceneStateCue,
+  detectTimeSkipCue,
+} from "@/lib/contextEngine";
 import { isValidResponseLength, sanitizeUserStyleProfile } from "@/lib/styleStorage";
 import {
   AI_HEADER_KEY,
@@ -55,6 +61,7 @@ interface ChatRequestBody {
   activeScene?: ActiveSceneState | null;
   autonomousState?: AutonomousCharacterState | null;
   autonomousReopenCue?: string;
+  actionMode?: ChatActionMode;
   temperature?: number;
   continueMode?: boolean;
   pinnedMemory?: string;
@@ -309,7 +316,15 @@ function buildAttempts(
 
 function pipeOpenAiSseStream(
   upstreamBody: ReadableStream<Uint8Array>,
-  meta: { provider: AIProvider; model: string; usingServerKey: boolean }
+  meta: {
+    provider: AIProvider;
+    model: string;
+    usingServerKey: boolean;
+    sceneAction?: ChatActionMode;
+    sceneStatus?: "active" | "winding_down" | "sleeping";
+    nextTimeOfDay?: string;
+    dividerLabel?: string;
+  }
 ): Response {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -405,6 +420,10 @@ function pipeOpenAiSseStream(
       "X-OpenSoul-Provider": meta.provider,
       "X-OpenSoul-Model": meta.model,
       "X-OpenSoul-Key-Source": meta.usingServerKey ? "server" : "byok",
+      ...(meta.sceneAction ? { "X-OpenSoul-Scene-Action": meta.sceneAction } : {}),
+      ...(meta.sceneStatus ? { "X-OpenSoul-Scene-Status": meta.sceneStatus } : {}),
+      ...(meta.nextTimeOfDay ? { "X-OpenSoul-Time-Of-Day": meta.nextTimeOfDay } : {}),
+      ...(meta.dividerLabel ? { "X-OpenSoul-Divider": meta.dividerLabel } : {}),
     },
   });
 }
@@ -512,11 +531,48 @@ export async function POST(req: NextRequest) {
     const detectedPov = detectFirstMessagePov(resolvedFirstMessage, charShortName);
     const thirdPronoun = detectThirdPersonPronoun(body.character);
 
-    // Dynamic Mood & Energy Detector — inspect the user's latest message directly
+    // Dynamic Mood & Energy Detector + Scene State / Sleep / Time-Skip detection
     const lastUserMsg =
       !continueMode && lastHistoryMsg?.role === "user"
         ? lastHistoryMsg.content
         : "";
+    const prevAssistantMsg = [...sanitizedHistory]
+      .reverse()
+      .find((m) => m.role === "assistant");
+
+    const requestedActionMode: ChatActionMode =
+      body.actionMode === "time_skip" ||
+      body.actionMode === "continue" ||
+      body.actionMode === "normal"
+        ? body.actionMode
+        : continueMode
+          ? "continue"
+          : "normal";
+
+    const effectiveActionMode: ChatActionMode =
+      requestedActionMode === "time_skip" ||
+      (requestedActionMode === "normal" && detectTimeSkipCue(lastUserMsg))
+        ? "time_skip"
+        : requestedActionMode;
+
+    const cueState = detectSceneStateCue(lastUserMsg, prevAssistantMsg?.content ?? "");
+    const wasSleeping =
+      Boolean(body.activeScene?.isSleeping) ||
+      body.activeScene?.sceneStatus === "sleeping";
+    const isSleepTurn =
+      effectiveActionMode !== "time_skip" &&
+      (cueState.isSleeping || (wasSleeping && !lastUserMsg.trim()));
+    const effectiveSceneStatus: "active" | "winding_down" | "sleeping" =
+      effectiveActionMode === "time_skip"
+        ? "active"
+        : isSleepTurn
+          ? "sleeping"
+          : cueState.sceneStatus;
+    const skipTarget =
+      effectiveActionMode === "time_skip"
+        ? advanceTimeOfDay(body.activeScene?.timeOfDay ?? "")
+        : null;
+
     const { hint: energyHint, isIntense } = buildMoodEnergyHint(
       lastUserMsg,
       isChai,
@@ -537,32 +593,56 @@ export async function POST(req: NextRequest) {
       retrievedMemories: body.retrievedMemories ?? null,
       activeScene: body.activeScene ?? null,
       autonomousState: body.autonomousState ?? null,
-      continueMode,
+      actionMode: effectiveActionMode,
+      isSleepTurn,
+      timeSkipTarget: skipTarget?.nextTimeOfDay ?? "next morning",
+      continueMode: continueMode || effectiveActionMode === "time_skip",
       latestUserMessage: lastUserMsg || undefined,
       pinnedMemory: typeof body.pinnedMemory === "string" ? body.pinnedMemory : undefined,
       autoSummary: typeof body.autoSummary === "string" ? body.autoSummary : undefined,
       recentMentionedNames,
     });
 
-    // Anti-Question-Ending check on previous assistant message
-    const prevAssistantMsg = [...sanitizedHistory]
-      .reverse()
-      .find((m) => m.role === "assistant");
-    const prevEndedWithQuestion = Boolean(
-      prevAssistantMsg && /\?["”’)\s*]*$/.test(prevAssistantMsg.content.trim())
-    );
+    // Anti-Question-Ending check on previous assistant message (skipped during sleep closure)
+    const prevEndedWithQuestion =
+      !isSleepTurn &&
+      Boolean(prevAssistantMsg && /\?["”’)\s*]*$/.test(prevAssistantMsg.content.trim()));
     const antiQuestionNudge = prevEndedWithQuestion
       ? " Anti-question rule: your previous reply ended with a question — end THIS turn with a concrete action beat, statement, or reaction instead (do NOT end with '?')."
       : "";
 
     const apiMessages: ApiMessage[] = [
       { role: "system", content: systemPrompt },
-      ...(isChai
+      ...(isChai && !isSleepTurn && effectiveActionMode !== "time_skip"
         ? buildChaiFewShotMessages(detectedPov, thirdPronoun, lengthPreset.wordRange)
         : []),
     ];
 
-    if (continueMode) {
+    if (effectiveActionMode === "time_skip" && skipTarget) {
+      apiMessages.push(...sanitizedHistory);
+      apiMessages.push({
+        role: "system",
+        content: `TIME SKIP TO ${skipTarget.nextTimeOfDay.toUpperCase()}: Jump cleanly past the previous night/sleep. Do NOT repeat the sleeping moment. Start fresh with 1 brief scene-setting narration line + 1 natural morning/new-time beat in ${charShortName}'s unique voice.`,
+      });
+      apiMessages.push({
+        role: "user",
+        content:
+          lastHistoryMsg?.role === "user" && lastUserMsg
+            ? lastUserMsg
+            : `(Time skip: jump directly to ${skipTarget.nextTimeOfDay}. Open cleanly in the new moment as ${charShortName} without speaking or acting for ${userName}.)`,
+      });
+    } else if (isSleepTurn && (continueMode || sanitizedHistory.length === 0 || lastHistoryMsg?.role !== "user")) {
+      apiMessages.push(...sanitizedHistory);
+      apiMessages.push({
+        role: "system",
+        content:
+          "SILENT SLEEP CLOSURE: Output ONLY 1–2 short, calm narration sentences (~15–35 words) wrapped in *asterisks*. NO cheesy whispered dialogue, NO 'I love you', NO purple metaphors.",
+      });
+      apiMessages.push({
+        role: "user",
+        content: `(Quietly settle the scene into sleep as ${charShortName} using brief calm narration only. Do not force dialogue and do not act for ${userName}.)`,
+      });
+    } else if (continueMode) {
       apiMessages.push(...sanitizedHistory);
       if (isChai || prevEndedWithQuestion) {
         apiMessages.push({
@@ -586,9 +666,14 @@ export async function POST(req: NextRequest) {
         content: `(Begin the scene right in character with a quick visual beat and punchy spoken line.)`,
       });
     } else if (lastHistoryMsg?.role === "user") {
-      // Insert energyHint (+ anti-question nudge) right before the final user message
       apiMessages.push(...sanitizedHistory.slice(0, -1));
-      if (isChai || isIntense || prevEndedWithQuestion) {
+      if (isSleepTurn) {
+        apiMessages.push({
+          role: "system",
+          content:
+            "SILENT SLEEP CLOSURE: User/scene is going to sleep. Output ONLY 1–2 short, calm narration sentences (~15–35 words) wrapped in *asterisks*. NO cheesy whispered dialogue, NO 'I love you', NO purple metaphors.",
+        });
+      } else if (isChai || isIntense || prevEndedWithQuestion) {
         apiMessages.push({
           role: "system",
           content: `${energyHint}${antiQuestionNudge}`,
@@ -648,8 +733,8 @@ export async function POST(req: NextRequest) {
       }
 
       const minimalEffort = getGroqMinimalReasoningEffort(attempt.provider, attempt.model);
-      // 3-tier response length caps (140 Short / 220 Balanced / 340 Detailed)
-      const maxTokens = lengthPreset.maxTokens;
+      // 3-tier response length caps (140 Short / 220 Balanced / 340 Detailed); tight 95 on silent sleep closure
+      const maxTokens = isSleepTurn ? Math.min(lengthPreset.maxTokens, 95) : lengthPreset.maxTokens;
 
       const makePayload = (opts: {
         reasoningEffort: "none" | "low" | null;
@@ -742,6 +827,10 @@ export async function POST(req: NextRequest) {
           provider: attempt.provider,
           model: attempt.model,
           usingServerKey,
+          sceneAction: effectiveActionMode,
+          sceneStatus: effectiveSceneStatus,
+          nextTimeOfDay: skipTarget?.nextTimeOfDay,
+          dividerLabel: skipTarget?.dividerLabel,
         });
       } catch (fetchErr) {
         if (req.signal.aborted) {

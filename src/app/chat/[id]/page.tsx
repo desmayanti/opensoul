@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -16,6 +16,7 @@ import type {
   ActiveSceneState,
   AutonomousCharacterState,
   Character,
+  ChatActionMode,
   ChatMessage,
   ConversationSession,
   MemoryConsolidationPatch,
@@ -61,7 +62,9 @@ import {
   seedCharacterMemoryFromCard,
 } from "@/lib/memoryEngine";
 import {
+  advanceTimeOfDay,
   createDefaultActiveScene,
+  detectSceneStateCue,
   extractLastActionBeat,
   loadActiveScene,
   mergeScenePatch,
@@ -143,6 +146,7 @@ function ChatRoomInner() {
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [continueMenuOpen, setContinueMenuOpen] = useState(false);
   const [missingKeyNotice, setMissingKeyNotice] = useState(false);
   const [failedRetryPending, setFailedRetryPending] = useState(false);
   const [activeModelLabel, setActiveModelLabel] = useState("");
@@ -286,12 +290,25 @@ function ChatRoomInner() {
       ? getElapsedMinutes(loadedAuto.lastInteractionAt)
       : 0;
     setReopenGapMinutes(gap);
-  }, [currentChatId, currentCharId, styleAccountKey]);
+    if (!isDraftRef.current && chatRef.current?.hasUnreadProactive) {
+      updateChatSettings(currentChatId, { hasUnreadProactive: false });
+    }
+  }, [currentChatId, currentCharId, styleAccountKey, updateChatSettings]);
 
   // Auto-scroll when messages arrive
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" });
   }, [chat?.messages.length, isStreaming]);
+
+  // Close continue/time-skip popover on Escape
+  useEffect(() => {
+    if (!continueMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContinueMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [continueMenuOpen]);
 
   // Clean up active stream on unmount
   useEffect(() => {
@@ -471,6 +488,7 @@ function ChatRoomInner() {
       targetAssistantMsgId?: string;
       appendVariant?: boolean;
       continueMode?: boolean;
+      actionMode?: ChatActionMode;
       autonomousReopenCue?: string;
     }) => {
       const currentChat = chatRef.current;
@@ -563,6 +581,7 @@ function ChatRoomInner() {
             activeScene: activeSceneRef.current,
             autonomousState: autonomousRef.current,
             autonomousReopenCue: opts.autonomousReopenCue,
+            actionMode: opts.actionMode ?? (opts.continueMode ? "continue" : "normal"),
             temperature: currentChat.temperature,
             continueMode: Boolean(opts.continueMode),
             pinnedMemory: currentChat.pinnedMemory ?? "",
@@ -594,11 +613,22 @@ function ChatRoomInner() {
         const modelHeader = res.headers.get("X-OpenSoul-Model") || "";
         const providerHeader = res.headers.get("X-OpenSoul-Provider") || "";
         const keySource = res.headers.get("X-OpenSoul-Key-Source") || "";
+        const sceneActionHeader = res.headers.get("X-OpenSoul-Scene-Action") || "";
+        const sceneStatusHeader = res.headers.get("X-OpenSoul-Scene-Status") || "";
+        const nextTimeHeader = res.headers.get("X-OpenSoul-Time-Of-Day") || "";
+        const dividerHeader = res.headers.get("X-OpenSoul-Divider") || "";
         setMissingKeyNotice(false);
         setFailedRetryPending(false);
         setActiveModelLabel(
           `${providerHeader} · ${modelHeader}${keySource === "server" ? " (Server key)" : ""}`
         );
+
+        // Stamp subtle timeline divider (e.g. "Next Morning") onto time-skip messages
+        if (dividerHeader && !opts.appendVariant) {
+          setChatMessages(opts.sessionId, (prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, dividerLabel: dividerHeader } : m))
+          );
+        }
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -664,28 +694,55 @@ function ChatRoomInner() {
             if (polished !== cleanedFinal) {
               applyText(polished);
             }
-            // Synchronously persist last concrete action + interaction timestamp for cross-session continuity
+            // Synchronously persist last action, sleep/wake status & time-skip state
             const actionBeat = extractLastActionBeat(polished);
-            if (actionBeat) {
-              const nextScene = saveActiveScene(opts.sessionId, {
-                ...activeSceneRef.current,
-                lastCharacterAction: actionBeat,
-                activeSpeakers:
-                  activeSceneRef.current.activeSpeakers.length > 0
-                    ? activeSceneRef.current.activeSpeakers
-                    : [
-                        getPrimaryCharacterName(currentChar.name),
-                        personaRef.current?.name?.trim() || "You",
-                      ],
-              });
-              activeSceneRef.current = nextScene;
-              setActiveScene(nextScene);
-              if (!isDraftRef.current) {
-                updateChatSettings(opts.sessionId, { activeScene: nextScene });
-              }
+            const isTimeSkipDone = sceneActionHeader === "time_skip";
+            const detectedAfter = detectSceneStateCue(
+              opts.historyMessages[opts.historyMessages.length - 1]?.role === "user"
+                ? opts.historyMessages[opts.historyMessages.length - 1].content
+                : "",
+              polished
+            );
+            const nextIsSleeping = isTimeSkipDone
+              ? false
+              : sceneStatusHeader === "sleeping" || detectedAfter.isSleeping;
+            const nextSceneStatus = isTimeSkipDone
+              ? "active"
+              : nextIsSleeping
+                ? "sleeping"
+                : detectedAfter.sceneStatus;
+
+            const nextScene = saveActiveScene(opts.sessionId, {
+              ...activeSceneRef.current,
+              ...(actionBeat ? { lastCharacterAction: actionBeat } : {}),
+              ...(isTimeSkipDone && nextTimeHeader
+                ? { timeOfDay: nextTimeHeader }
+                : nextIsSleeping && !activeSceneRef.current.timeOfDay
+                  ? { timeOfDay: "late night" }
+                  : {}),
+              isSleeping: nextIsSleeping,
+              sceneStatus: nextSceneStatus,
+              activeSpeakers:
+                activeSceneRef.current.activeSpeakers.length > 0
+                  ? activeSceneRef.current.activeSpeakers
+                  : [
+                      getPrimaryCharacterName(currentChar.name),
+                      personaRef.current?.name?.trim() || "You",
+                    ],
+            });
+            activeSceneRef.current = nextScene;
+            setActiveScene(nextScene);
+            if (!isDraftRef.current) {
+              updateChatSettings(opts.sessionId, { activeScene: nextScene });
             }
+
             const refreshedAuto = saveAutonomousState(styleAccountKey, currentChar.id, {
               ...autonomousRef.current,
+              ...(isTimeSkipDone
+                ? { currentMood: "rested", currentActivity: "starting the day", energy: 80 }
+                : nextIsSleeping
+                  ? { currentMood: "peaceful", currentActivity: "asleep", energy: 35 }
+                  : {}),
               lastInteractionAt: new Date().toISOString(),
             });
             autonomousRef.current = refreshedAuto;
@@ -925,6 +982,12 @@ function ChatRoomInner() {
         | "autoSummary"
         | "memoryUpdatedAt"
         | "lastSummaryUserCount"
+        | "activeScene"
+        | "lastConsolidationUserCount"
+        | "lastUserMessageAt"
+        | "lastProactivePingAt"
+        | "notificationsMuted"
+        | "hasUnreadProactive"
       >
     >
   ) => {
@@ -1065,6 +1128,11 @@ function ChatRoomInner() {
         return;
       }
 
+      updateChatSettings(sessionId, {
+        lastUserMessageAt: now,
+        hasUnreadProactive: false,
+      });
+
       await runCompletion({ sessionId, historyMessages: nextHistory });
 
       // Optional non-blocking background AI style refinement every ~8 user messages
@@ -1140,8 +1208,33 @@ function ChatRoomInner() {
     }
   };
 
+  const handleTimeSkip = async () => {
+    if (isStreamingRef.current || isSendingRef.current) return;
+    setContinueMenuOpen(false);
+    isSendingRef.current = true;
+    setFailedRetryPending(false);
+    setReopenDismissed(true);
+    try {
+      const history = chat.messages.map((m) => ({
+        role: m.role,
+        content: getActiveMessageText(m),
+      }));
+      const sessionId = ensureSessionCommitted();
+      if (!sessionId) return;
+      await runCompletion({
+        sessionId,
+        historyMessages: history,
+        continueMode: true,
+        actionMode: "time_skip",
+      });
+    } finally {
+      isSendingRef.current = false;
+    }
+  };
+
   const handleContinue = async () => {
     if (isStreamingRef.current || isSendingRef.current) return;
+    setContinueMenuOpen(false);
     isSendingRef.current = true;
     setFailedRetryPending(false);
     try {
@@ -1151,7 +1244,12 @@ function ChatRoomInner() {
       }));
       const sessionId = ensureSessionCommitted();
       if (!sessionId) return;
-      await runCompletion({ sessionId, historyMessages: history, continueMode: true });
+      await runCompletion({
+        sessionId,
+        historyMessages: history,
+        continueMode: true,
+        actionMode: "continue",
+      });
     } finally {
       isSendingRef.current = false;
     }
@@ -1410,28 +1508,38 @@ function ChatRoomInner() {
               : characterShortName;
 
             return (
-              <ChatMessageBubble
-                key={msg.id}
-                msg={msg}
-                displayText={displayText}
-                senderName={senderName}
-                characterAvatarUrl={character.avatarUrl}
-                isUser={isUser}
-                isStreaming={isStreaming}
-                isThisStreaming={isThisStreaming}
-                isEditing={isEditing}
-                editDraft={isEditing ? editDraft : ""}
-                isLastAssistant={isLastAssistant}
-                onEditDraftChange={setEditDraft}
-                onSaveEdit={handleSaveEdit}
-                onCancelEdit={handleCancelEdit}
-                onStartEdit={handleStartEdit}
-                onSwipeVariant={handleSwipeVariant}
-                onRegenerateById={handleRegenerateById}
-                onDelete={handleDeleteMessage}
-                onCopyClean={handleCopyClean}
-                onOpenActionMenu={handleOpenActionMenu}
-              />
+              <Fragment key={msg.id}>
+                {msg.dividerLabel && (
+                  <div className="my-1 flex items-center gap-3">
+                    <div className="h-px flex-1 bg-white/10" />
+                    <span className="shrink-0 rounded-full border border-white/10 bg-surface-elevated px-3 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                      {msg.dividerLabel}
+                    </span>
+                    <div className="h-px flex-1 bg-white/10" />
+                  </div>
+                )}
+                <ChatMessageBubble
+                  msg={msg}
+                  displayText={displayText}
+                  senderName={senderName}
+                  characterAvatarUrl={character.avatarUrl}
+                  isUser={isUser}
+                  isStreaming={isStreaming}
+                  isThisStreaming={isThisStreaming}
+                  isEditing={isEditing}
+                  editDraft={isEditing ? editDraft : ""}
+                  isLastAssistant={isLastAssistant}
+                  onEditDraftChange={setEditDraft}
+                  onSaveEdit={handleSaveEdit}
+                  onCancelEdit={handleCancelEdit}
+                  onStartEdit={handleStartEdit}
+                  onSwipeVariant={handleSwipeVariant}
+                  onRegenerateById={handleRegenerateById}
+                  onDelete={handleDeleteMessage}
+                  onCopyClean={handleCopyClean}
+                  onOpenActionMenu={handleOpenActionMenu}
+                />
+              </Fragment>
             );
           })}
           <div ref={scrollEndRef} />
@@ -1453,12 +1561,74 @@ function ChatRoomInner() {
               </button>
             </div>
           )}
-          <div className="flex items-end gap-2">
+          {!isStreaming &&
+            (Boolean(activeScene.isSleeping) ||
+              activeScene.sceneStatus === "sleeping") && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-surface-elevated px-3 py-1.5 text-[11.5px] text-zinc-300">
+                <span className="truncate">Scene settled for sleep.</span>
+                <button
+                  type="button"
+                  onClick={() => void handleTimeSkip()}
+                  className="shrink-0 rounded-full border border-accent/60 bg-accent-burgundy/65 px-2.5 py-0.5 text-[11px] font-semibold text-slate-50 transition hover:bg-accent-primary"
+                >
+                  Skip to {advanceTimeOfDay(activeScene.timeOfDay).dividerLabel}
+                </button>
+              </div>
+            )}
+          <div className="relative flex items-end gap-2">
+            {continueMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setContinueMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  className="absolute bottom-13 left-0 z-40 w-56 overflow-hidden rounded-2xl border border-white/12 bg-surface-elevated p-1.5"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleContinue()}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-white/8 hover:text-slate-50"
+                  >
+                    <span>Continue scene</span>
+                    <span className="text-[10px] text-zinc-500">Same beat</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleTimeSkip()}
+                    className={
+                      Boolean(activeScene.isSleeping) ||
+                      activeScene.sceneStatus === "sleeping"
+                        ? "mt-0.5 flex w-full items-center justify-between rounded-xl border border-accent/55 bg-accent-burgundy/55 px-3 py-2 text-left text-xs font-semibold text-slate-50 transition hover:bg-accent-primary"
+                        : "mt-0.5 flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:bg-white/8 hover:text-slate-50"
+                    }
+                  >
+                    <span>
+                      Skip to {advanceTimeOfDay(activeScene.timeOfDay).dividerLabel}
+                    </span>
+                    {(Boolean(activeScene.isSleeping) ||
+                      activeScene.sceneStatus === "sleeping") && (
+                      <span className="text-[9.5px] uppercase text-[#EFE0E0]">
+                        Suggested
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
             <button
               type="button"
-              onClick={handleContinue}
+              onClick={() => {
+                if (isStreaming) return;
+                setContinueMenuOpen((prev) => !prev);
+              }}
               disabled={isStreaming}
-              title="Let AI continue the scene"
+              title="Continue scene or skip time"
+              aria-expanded={continueMenuOpen}
+              aria-haspopup="menu"
               className="flex h-11 shrink-0 items-center justify-center gap-1 rounded-2xl border border-white/12 bg-surface-elevated px-3 text-xs font-semibold text-zinc-200 transition hover:border-accent-border/65 hover:bg-accent-burgundy/45 hover:text-[#EFE0E0] disabled:opacity-40"
             >
               <FastForward className="h-4 w-4 text-accent-hover" />

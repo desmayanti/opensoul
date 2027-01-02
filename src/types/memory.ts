@@ -142,6 +142,9 @@ export interface WorldMemoryEntity {
 
 /* ---------------- Active Scene Continuity ---------------- */
 
+export type SceneStatus = "active" | "winding_down" | "sleeping";
+export type ChatActionMode = "normal" | "continue" | "time_skip";
+
 export interface ActiveSceneState {
   activeSpeakers: string[];
   location: string;
@@ -153,6 +156,8 @@ export interface ActiveSceneState {
     charDoesNotKnow: string[];
   };
   unresolvedThreads: string[];
+  isSleeping?: boolean;
+  sceneStatus?: SceneStatus;
   updatedAt: string;
 }
 

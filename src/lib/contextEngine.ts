@@ -1,6 +1,59 @@
-import type { ActiveSceneState } from "@/types/memory";
+import type { ActiveSceneState, SceneStatus } from "@/types/memory";
 
 const PREFIX_SCENE = "opensoul_scene_v1:";
+
+const SLEEP_SIGNAL_REGEX =
+  /\b(?:good\s*night|goodnight|gn|tidur|tertidur|ketiduran|bobok|sleep|asleep|fall(?:s|ing)?\s+asleep|fell\s+asleep|drift(?:s|ing)?\s+off|selamat\s*malam|met\s*malem|tutup\s*mata|merem)\b|\b(?:close|closes|closing|closed)\s+(?:my|her|his|their|our)\s+eyes\b/i;
+
+const WINDING_DOWN_REGEX =
+  /\b(?:sleepy|ngantuk|mengantuk|yawn(?:s|ing)?|menguap|exhausted|capek\s+banget|lay\s+down|lie\s+down|rebahan|blanket|selimut|turn(?:s|ing)?\s+off\s+the\s+lights?|matiin\s+lampu)\b/i;
+
+const TIME_SKIP_REGEX =
+  /\b(?:time\s*skip|next\s+morning|skip\s+to\s+(?:the\s+)?(?:next\s+)?morning|besok\s+pagi|keesokan\s+paginya|keesokan\s+harinya|pagi\s+berikutnya)\b|^\s*(?:\*\s*)?skip(?:\s*\*|\s*[.!])*\s*$/i;
+
+export function detectSceneStateCue(
+  lastUserMessage = "",
+  lastAssistantMessage = ""
+): {
+  sceneStatus: SceneStatus;
+  isSleeping: boolean;
+  isSleepCue: boolean;
+} {
+  const userSleep = SLEEP_SIGNAL_REGEX.test(lastUserMessage);
+  const assistantSleep = SLEEP_SIGNAL_REGEX.test(lastAssistantMessage);
+  if (userSleep || assistantSleep) {
+    return { sceneStatus: "sleeping", isSleeping: true, isSleepCue: true };
+  }
+  const winding =
+    WINDING_DOWN_REGEX.test(lastUserMessage) ||
+    WINDING_DOWN_REGEX.test(lastAssistantMessage);
+  if (winding) {
+    return { sceneStatus: "winding_down", isSleeping: false, isSleepCue: false };
+  }
+  return { sceneStatus: "active", isSleeping: false, isSleepCue: false };
+}
+
+export function detectTimeSkipCue(text: string): boolean {
+  if (!text?.trim()) return false;
+  return TIME_SKIP_REGEX.test(text.trim());
+}
+
+export function advanceTimeOfDay(currentTimeOfDay = ""): {
+  nextTimeOfDay: string;
+  dividerLabel: string;
+} {
+  const lower = currentTimeOfDay.trim().toLowerCase();
+  if (!lower || /night|malam|midnight|late|sleep|tidur/.test(lower)) {
+    return { nextTimeOfDay: "next morning", dividerLabel: "Next Morning" };
+  }
+  if (/morning|pagi|dawn|subuh/.test(lower)) {
+    return { nextTimeOfDay: "afternoon", dividerLabel: "Later That Afternoon" };
+  }
+  if (/afternoon|noon|siang|sore/.test(lower)) {
+    return { nextTimeOfDay: "evening", dividerLabel: "Later That Evening" };
+  }
+  return { nextTimeOfDay: "next morning", dividerLabel: "Next Morning" };
+}
 
 function norm(sessionId?: string | null): string {
   return (sessionId ?? "").trim().toLowerCase() || "draft";
@@ -75,6 +128,12 @@ export function sanitizeActiveScene(raw: unknown): ActiveSceneState {
       charDoesNotKnow: cleanStringList(kb.charDoesNotKnow, 10),
     },
     unresolvedThreads: cleanStringList(obj.unresolvedThreads, 10),
+    ...(typeof obj.isSleeping === "boolean" ? { isSleeping: obj.isSleeping } : {}),
+    ...(obj.sceneStatus === "active" ||
+    obj.sceneStatus === "winding_down" ||
+    obj.sceneStatus === "sleeping"
+      ? { sceneStatus: obj.sceneStatus }
+      : {}),
     updatedAt:
       typeof obj.updatedAt === "string" && obj.updatedAt.trim()
         ? obj.updatedAt
@@ -179,6 +238,8 @@ export function mergeScenePatch(
       Array.isArray(patch.unresolvedThreads) && patch.unresolvedThreads.length > 0
         ? patch.unresolvedThreads
         : current.unresolvedThreads,
+    ...(current.isSleeping !== undefined ? { isSleeping: current.isSleeping } : {}),
+    ...(current.sceneStatus !== undefined ? { sceneStatus: current.sceneStatus } : {}),
     updatedAt: new Date().toISOString(),
   });
 }
@@ -221,6 +282,11 @@ export function formatActiveScenePromptBlock(
   }
   if (scene.unresolvedThreads.length > 0) {
     lines.push(`- Open/unresolved threads: ${scene.unresolvedThreads.join("; ")}`);
+  }
+  if (scene.isSleeping || scene.sceneStatus === "sleeping") {
+    lines.push("- Scene status: SLEEPING (quiet wrap-up — do NOT force cheesy dialogue)");
+  } else if (scene.sceneStatus === "winding_down") {
+    lines.push("- Scene status: winding down toward rest/sleep");
   }
   if (lines.length === 0) return "";
   return `[ACTIVE SCENE CONTEXT — STAY CONTINUOUS & RESPECT KNOWLEDGE BOUNDARIES]\n${lines.join("\n")}`;

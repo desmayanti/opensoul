@@ -131,6 +131,10 @@ function sanitizeMessages(rawMessages: unknown, fallbackIso: string) {
       createdAt,
       updatedAt,
       ...(typeof item.isDemo === "boolean" ? { isDemo: item.isDemo } : {}),
+      ...(typeof item.dividerLabel === "string" && item.dividerLabel.trim()
+        ? { dividerLabel: item.dividerLabel.trim().slice(0, 48) }
+        : {}),
+      ...(typeof item.isProactive === "boolean" ? { isProactive: item.isProactive } : {}),
     });
   }
 
@@ -225,6 +229,18 @@ export function migrateConversationSessions(
       ...(typeof raw.lastSummaryUserCount === "number" &&
       Number.isFinite(raw.lastSummaryUserCount)
         ? { lastSummaryUserCount: Math.max(0, Math.floor(raw.lastSummaryUserCount)) }
+        : {}),
+      ...(typeof raw.lastUserMessageAt === "string" && raw.lastUserMessageAt.trim()
+        ? { lastUserMessageAt: raw.lastUserMessageAt }
+        : {}),
+      ...(typeof raw.lastProactivePingAt === "string" && raw.lastProactivePingAt.trim()
+        ? { lastProactivePingAt: raw.lastProactivePingAt }
+        : {}),
+      ...(typeof raw.notificationsMuted === "boolean"
+        ? { notificationsMuted: raw.notificationsMuted }
+        : {}),
+      ...(typeof raw.hasUnreadProactive === "boolean"
+        ? { hasUnreadProactive: raw.hasUnreadProactive }
         : {}),
       messages: sanitizeMessages(raw.messages, createdAt),
       createdAt,

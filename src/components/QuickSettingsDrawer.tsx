@@ -3,6 +3,8 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
+  Bell,
+  BellOff,
   Brain,
   Cpu,
   Loader2,
@@ -56,6 +58,10 @@ type ChatSettingsPatch = Partial<
     | "lastSummaryUserCount"
     | "activeScene"
     | "lastConsolidationUserCount"
+    | "lastUserMessageAt"
+    | "lastProactivePingAt"
+    | "notificationsMuted"
+    | "hasUnreadProactive"
   >
 >;
 
@@ -141,14 +147,44 @@ export function QuickSettingsDrawer({
               Scene Settings
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close drawer"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:bg-white/12 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                applySetting({ notificationsMuted: !chat.notificationsMuted })
+              }
+              aria-label={
+                chat.notificationsMuted
+                  ? "Unmute proactive notifications"
+                  : "Mute proactive notifications"
+              }
+              title={
+                chat.notificationsMuted
+                  ? "Proactive pings muted — tap to enable"
+                  : "Mute proactive pings for this character"
+              }
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded-full border transition",
+                chat.notificationsMuted
+                  ? "border-accent-border/60 bg-accent-burgundy/45 text-[#E2B8B8]"
+                  : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/12 hover:text-white"
+              )}
+            >
+              {chat.notificationsMuted ? (
+                <BellOff className="h-3.5 w-3.5" />
+              ) : (
+                <Bell className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close drawer"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:bg-white/12 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">

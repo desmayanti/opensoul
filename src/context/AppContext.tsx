@@ -503,6 +503,8 @@ export interface OnboardingPayload {
 export interface ServerKeyStatus {
   hasServerGroqKey: boolean;
   hasServerOpenRouterKey: boolean;
+  hasVapidKeys?: boolean;
+  hasCloudPush?: boolean;
   loaded: boolean;
 }
 
@@ -587,6 +589,10 @@ interface AppContextValue {
         | "lastSummaryUserCount"
         | "activeScene"
         | "lastConsolidationUserCount"
+        | "lastUserMessageAt"
+        | "lastProactivePingAt"
+        | "notificationsMuted"
+        | "hasUnreadProactive"
       >
     >
   ) => void;
@@ -613,6 +619,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [serverStatus, setServerStatus] = useState<ServerKeyStatus>({
     hasServerGroqKey: false,
     hasServerOpenRouterKey: false,
+    hasVapidKeys: false,
+    hasCloudPush: false,
     loaded: false,
   });
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -628,6 +636,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setServerStatus({
           hasServerGroqKey: Boolean(data.hasServerGroqKey),
           hasServerOpenRouterKey: Boolean(data.hasServerOpenRouterKey),
+          hasVapidKeys: Boolean(data.hasVapidKeys),
+          hasCloudPush: Boolean(data.hasCloudPush),
           loaded: true,
         });
       })
@@ -1797,6 +1807,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | "lastSummaryUserCount"
           | "activeScene"
           | "lastConsolidationUserCount"
+          | "lastUserMessageAt"
+          | "lastProactivePingAt"
+          | "notificationsMuted"
+          | "hasUnreadProactive"
         >
       >
     ) => {

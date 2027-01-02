@@ -214,6 +214,12 @@ function ChatsPageInner() {
                           +{character.joinedCharacterIds.length}
                         </span>
                       )}
+                      {chat.hasUnreadProactive && (
+                        <span
+                          aria-label="Unread proactive message"
+                          className="absolute -top-1 -right-1 h-3 w-3 rounded-full border-2 border-surface bg-accent-hover"
+                        />
+                      )}
                     </div>
 
                     <div className="min-w-0 flex-1">
@@ -222,6 +228,11 @@ function ChatsPageInner() {
                           <h2 className="truncate font-display text-[15px] font-bold text-slate-50">
                             {character.name}
                           </h2>
+                          {chat.hasUnreadProactive && !isRenaming && (
+                            <span className="shrink-0 rounded-full border border-accent/60 bg-accent-primary/80 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-slate-50">
+                              Missed you
+                            </span>
+                          )}
                           {displayLabel && !isRenaming && (
                             <span className="shrink-0 rounded-full border border-accent-border/55 bg-accent-burgundy/60 px-2 py-0.5 text-[10px] font-semibold text-[#EFE0E0]">
                               {displayLabel}
